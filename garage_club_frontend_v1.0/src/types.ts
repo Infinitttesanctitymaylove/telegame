@@ -1,0 +1,267 @@
+export type CarRarity =
+  | "Common"
+  | "Uncommon"
+  | "Rare"
+  | "Epic"
+  | "Legendary"
+  | "Mythic"
+  | "Secret";
+
+export type BodyType =
+  | "Coupe"
+  | "Sedan"
+  | "Hatchback"
+  | "SUV"
+  | "Roadster"
+  | "Wagon / Liftback"
+  | "Track / Race"
+  | "Pickup";
+
+export type TabKey = "home" | "garage" | "market" | "activities" | "profile" | "chat";
+
+export interface CarModelOut {
+  id: number;
+  code: string;
+  brand: string;
+  model: string;
+  body_type: BodyType;
+  rarity: CarRarity;
+  cv: number;
+  npc_sell_price: number;
+  image_slug: string;
+}
+
+export interface UserCarOut {
+  id: string;
+  model: CarModelOut;
+  acquired_via: string;
+  is_showcased: boolean;
+  lock_type: "NONE" | "MARKET_LISTING" | "MARKET_OFFER" | "DIRECT_TRADE";
+  acquired_at: string;
+}
+
+export interface CarHistoryOut {
+  event_type: string;
+  from_user_id: number | null;
+  to_user_id: number | null;
+  price: number | null;
+  created_at: string;
+}
+
+export interface UserCarDetailOut extends UserCarOut {
+  history: CarHistoryOut[];
+}
+
+export interface DashboardResponse {
+  user_id: number;
+  display_name: string;
+  balance: number;
+  energy: number;
+  energy_max: number;
+  total_cv: number;
+  passive_per_hour: number;
+  passive_accrued: number;
+  passive_cap: number;
+  season_level: number;
+  season_xp: number;
+  has_premium_pass: boolean;
+  unread_notifications: number;
+}
+
+export interface OpenContainerResponse {
+  user_car: UserCarOut;
+  is_secret_from_mythic: boolean;
+  new_balance: number;
+}
+
+export interface MarketListingOut {
+  id: string;
+  seller_id: number;
+  seller_name: string;
+  price: number;
+  total_cv: number;
+  status: string;
+  cars: UserCarOut[];
+  created_at: string;
+}
+
+export type TradeStatus =
+  | "PENDING"
+  | "ACCEPTED_WAIT_CONFIRM"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "REJECTED"
+  | "EXPIRED";
+
+export interface TradeOfferOut {
+  id: string;
+  listing_id: string | null;
+  initiator_id: number;
+  initiator_name: string;
+  recipient_id: number;
+  recipient_name: string;
+  initiator_cash: number;
+  recipient_cash: number;
+  initiator_confirmed: boolean;
+  recipient_confirmed: boolean;
+  status: TradeStatus;
+  expires_at: string;
+  initiator_cars: UserCarOut[];
+  recipient_cars: UserCarOut[];
+}
+
+export interface PublicProfileOut {
+  user_id: number;
+  display_name: string;
+  avatar_url: string | null;
+  season_level: number;
+  has_premium_pass: boolean;
+  total_cv: number;
+  season_likes_count: number;
+  friends_count: number;
+  followers_count: number;
+  is_self: boolean;
+  is_liked: boolean;
+  is_following: boolean;
+  friendship_status: "NONE" | "PENDING_SENT" | "PENDING_RECEIVED" | "ACCEPTED";
+  showcase: UserCarOut[];
+  created_at: string;
+}
+
+export interface UserSearchItem {
+  user_id: number;
+  display_name: string;
+  total_cv: number;
+  season_level: number;
+}
+
+export interface MinigameQuestionOut {
+  step: number;
+  image_slug: string;
+  car_label: string | null;
+  options: string[];
+  expires_at: string;
+}
+
+export interface MinigameStartResponse {
+  session_id: string;
+  energy_left: number;
+  question: MinigameQuestionOut;
+}
+
+export interface MinigameAnswerResponse {
+  correct: boolean;
+  correct_answers: number;
+  can_claim: boolean;
+  reward_preview: number | null;
+  finished: boolean;
+  won_container: string | null;
+  xp_gained: number;
+  next_question: MinigameQuestionOut | null;
+}
+
+export interface WheelSector {
+  id: string;
+  type: "CASH" | "ENERGY" | "XP" | "CONTAINER";
+  label: string;
+  amount: number | null;
+  container_rarity: CarRarity | null;
+  color: string;
+}
+
+export interface WheelStatusResponse {
+  spins_used: number;
+  daily_limit: number;
+  spins_left: number;
+  is_newbie_week: boolean;
+  newbie_days_left: number;
+  newbie_until: string;
+  reward_multiplier: number;
+  next_reset_at: string;
+  sectors: WheelSector[];
+}
+
+export interface WheelSpinResponse {
+  sector_index: number;
+  sector: WheelSector;
+  dropped_car: CarModelOut | null;
+  spins_left: number;
+  daily_limit: number;
+  is_newbie_week: boolean;
+  newbie_days_left: number;
+  new_balance: number;
+}
+
+export interface QuestItem {
+  code: string;
+  title: string;
+  progress: number;
+  target: number;
+  xp: number;
+  claimed: boolean;
+}
+
+export interface QuestsResponse {
+  daily: QuestItem[];
+  weekly: QuestItem[];
+  daily_bonus_claimed: boolean;
+  weekly_bonus_claimed: boolean;
+}
+
+export interface PassRewardItem {
+  level: number;
+  track: "FREE" | "PREMIUM";
+  reward_type: "CASH" | "ENERGY" | "CONTAINER" | "COSMETIC" | "SECRET_CAR";
+  reward_amount: number | null;
+  container_rarity: CarRarity | null;
+  cosmetic_item_id: number | null;
+  claimed: boolean;
+}
+
+export interface PassResponse {
+  season_number: number;
+  season_xp: number;
+  level: number;
+  has_premium_pass: boolean;
+  rewards: PassRewardItem[];
+}
+
+export interface AchievementItem {
+  code: string;
+  category: string;
+  title: string;
+  description: string;
+  is_seasonal: boolean;
+  target: number;
+  progress: number;
+  unlocked: boolean;
+  claimed: boolean;
+  reward: Record<string, unknown>;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  user_id: number;
+  display_name: string;
+  avatar_url: string | null;
+  value: number;
+}
+
+export interface ChatMessageItem {
+  id: number;
+  is_system: boolean;
+  user_id: number | null;
+  display_name: string;
+  avatar_url: string | null;
+  content: string;
+  created_at: string;
+  expires_at?: string;
+}
+
+export interface NotificationItem {
+  id: number;
+  type: string;
+  payload: Record<string, unknown>;
+  is_read: boolean;
+  created_at: string;
+}
