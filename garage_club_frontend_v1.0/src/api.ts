@@ -1,5 +1,17 @@
-const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8080/api/v1";
-const WS_URL = import.meta.env.VITE_WS_URL || "ws://127.0.0.1:8080/api/v1/ws";
+const API_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? "/api/v1" : "http://127.0.0.1:8080/api/v1");
+
+function resolveWsUrl(): string {
+  if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL;
+  if (import.meta.env.PROD && typeof window !== "undefined") {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}/api/v1/ws`;
+  }
+  return "ws://127.0.0.1:8080/api/v1/ws";
+}
+
+const WS_URL = resolveWsUrl();
 
 let authToken: string | null = localStorage.getItem("gc_token");
 let devTelegramId: number = Number(localStorage.getItem("gc_dev_tg_id") || "100001");
@@ -48,7 +60,11 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
 }
 
 export async function initTelegramAuth(): Promise<void> {
-  const tg = (window as unknown as { Telegram?: { WebApp?: { ready: () => void; expand: () => void; initData?: string } } }).Telegram?.WebApp;
+  const tg = (
+    window as unknown as {
+      Telegram?: { WebApp?: { ready: () => void; expand: () => void; initData?: string } };
+    }
+  ).Telegram?.WebApp;
   if (!tg) return;
   tg.ready();
   tg.expand();
@@ -60,7 +76,7 @@ export async function initTelegramAuth(): Promise<void> {
       });
       setAuthToken(resp.access_token);
     } catch {
-      // Fallback to dev mode if running locally outside Telegram bot token
+      setAuthToken(null);
     }
   }
 }

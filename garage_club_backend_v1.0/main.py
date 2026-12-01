@@ -6,33 +6,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from database import engine
+import models  # noqa: F401
+from database import Base, engine
 from routers import activities, auth, chat, garage, market, payments, social
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
         await conn.execute(
             text("CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages (created_at)")
-        )
-        await conn.execute(
-            text(
-                """
-                CREATE TABLE IF NOT EXISTS wheel_spins (
-                    id BIGSERIAL PRIMARY KEY,
-                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    season_id INT NOT NULL REFERENCES seasons(id),
-                    day_key VARCHAR(16) NOT NULL,
-                    sector_id VARCHAR(32) NOT NULL,
-                    reward_type VARCHAR(24) NOT NULL,
-                    reward_amount INT,
-                    container_rarity VARCHAR(24),
-                    is_newbie_boost BOOLEAN NOT NULL DEFAULT FALSE,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-                """
-            )
         )
         await conn.execute(
             text("CREATE INDEX IF NOT EXISTS idx_wheel_spins_user_day ON wheel_spins (user_id, day_key)")
