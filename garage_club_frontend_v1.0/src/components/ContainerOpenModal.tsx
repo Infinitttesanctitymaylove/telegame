@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Package, Sparkles } from "lucide-react";
 import { fmtMoney, RARITY_STYLE } from "../constants";
+import { useI18n } from "../i18n";
 import { playContainerOpening, playContainerReveal } from "../sound";
 import { CarRarity, OpenContainerResponse } from "../types";
 import { CarArtwork } from "./CarArtwork";
+import { CarStatsBadges, effectiveCarCv, effectiveNpcPrice } from "./CarStatsBadges";
 
 interface Props {
   containerRarity: CarRarity;
@@ -24,6 +26,7 @@ const PARTICLE_COLORS: Record<CarRarity, string[]> = {
 };
 
 export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose }: Props) {
+  const { t } = useI18n();
   const [phase, setPhase] = useState<"opening" | "reveal">("opening");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const droppedRarity = result.user_car.model.rarity;
@@ -39,7 +42,6 @@ export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose
     };
   }, [phase]);
 
-  // Sound + Canvas 2D particle burst on reveal
   useEffect(() => {
     if (phase !== "reveal") return;
     playContainerReveal(droppedRarity);
@@ -100,6 +102,9 @@ export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose
     return () => cancelAnimationFrame(rafId);
   }, [phase, droppedRarity]);
 
+  const finalCv = effectiveCarCv(result.user_car);
+  const npcPrice = effectiveNpcPrice(result.user_car);
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -108,10 +113,7 @@ export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
     >
       {phase === "reveal" && (
-        <canvas
-          ref={canvasRef}
-          className="pointer-events-none fixed inset-0 z-40"
-        />
+        <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 z-40" />
       )}
 
       {phase === "opening" ? (
@@ -133,7 +135,7 @@ export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose
           </motion.div>
 
           <div className="mt-5 text-sm font-bold text-white">
-            Открываем {containerRarity}-контейнер...
+            {t("open.opening", { rarity: containerRarity })}
           </div>
           <div className="mt-3 h-1.5 w-48 overflow-hidden rounded-full bg-slate-800">
             <motion.div
@@ -148,7 +150,7 @@ export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose
             onClick={() => setPhase("reveal")}
             className="mt-5 text-xs text-slate-400 underline hover:text-white"
           >
-            Пропустить
+            {t("common.skip")}
           </button>
         </div>
       ) : (
@@ -160,7 +162,7 @@ export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose
         >
           {result.is_secret_from_mythic && (
             <div className="mb-2 inline-flex items-center gap-1 rounded-full bg-yellow-500/20 px-3 py-1 text-xs font-bold text-yellow-300">
-              <Sparkles className="h-3.5 w-3.5" /> SECRET ИЗ MYTHIC!
+              <Sparkles className="h-3.5 w-3.5" /> SECRET!
             </div>
           )}
           <div className="mb-3">
@@ -178,8 +180,16 @@ export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose
           <h3 className="mt-4 text-lg font-bold text-white">
             {result.user_car.model.brand} {result.user_car.model.model}
           </h3>
-          <p className="mt-1 text-xs text-slate-400">
-            Стоимость: <b className="text-white">{fmtMoney(result.user_car.model.cv)}</b>
+          <div className="flex justify-center">
+            <CarStatsBadges car={result.user_car} />
+          </div>
+          <p className="mt-2 text-xs text-slate-400">
+            {t("open.value")}: <b className="text-emerald-400">{fmtMoney(finalCv)}</b>
+            {finalCv !== result.user_car.model.cv && (
+              <span className="ml-1.5 text-[11px] text-slate-500 line-through">
+                {fmtMoney(result.user_car.model.cv)}
+              </span>
+            )}
           </p>
 
           <div className="mt-5 grid grid-cols-2 gap-2.5">
@@ -187,13 +197,13 @@ export function ContainerOpenModal({ containerRarity, result, onSellNpc, onClose
               onClick={onSellNpc}
               className="rounded-xl border border-rose-500/40 bg-rose-950/40 py-2.5 text-xs font-semibold text-rose-300 hover:bg-rose-900/50"
             >
-              Продать NPC ({fmtMoney(result.user_car.model.npc_sell_price)})
+              {t("open.sell_npc", { amount: fmtMoney(npcPrice) })}
             </button>
             <button
               onClick={onClose}
               className="rounded-xl bg-blue-600 py-2.5 text-xs font-semibold text-white hover:bg-blue-500"
             >
-              В гараж
+              {t("open.to_garage")}
             </button>
           </div>
         </motion.div>

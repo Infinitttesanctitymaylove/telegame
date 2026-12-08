@@ -4,6 +4,7 @@ import { apiRequest } from "../api";
 import { fmtMoney, RARITY_STYLE } from "../constants";
 import { playCoin, playSubTabSwitch } from "../sound";
 import { MarketListingOut, TradeOfferOut } from "../types";
+import { CarStatsBadges, effectiveCarCv } from "../components/CarStatsBadges";
 
 interface Props {
   currentUserId: number | null;
@@ -189,17 +190,26 @@ export function MarketTab({ currentUserId, onOpenProfile, onRefreshDashboard, on
                       {lot.cars.map((car) => (
                         <div
                           key={car.id}
-                          className="flex items-center justify-between rounded-xl bg-slate-950 px-3 py-2 text-xs"
+                          className="rounded-xl bg-slate-950 px-3 py-2 text-xs"
                         >
-                          <div className="flex items-center gap-2">
-                            <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${RARITY_STYLE[car.model.rarity].badge}`}>
-                              {car.model.rarity}
-                            </span>
-                            <span className="font-medium text-white">
-                              {car.model.brand} {car.model.model}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                  RARITY_STYLE[car.model.rarity].badge
+                                }`}
+                              >
+                                {car.model.rarity}
+                              </span>
+                              <span className="truncate font-medium text-white">
+                                {car.model.brand} {car.model.model}
+                              </span>
+                            </div>
+                            <span className="shrink-0 text-slate-300">
+                              {fmtMoney(effectiveCarCv(car))}
                             </span>
                           </div>
-                          <span className="text-slate-400">{fmtMoney(car.model.cv)}</span>
+                          <CarStatsBadges car={car} />
                         </div>
                       ))}
                     </div>
@@ -247,15 +257,18 @@ export function MarketTab({ currentUserId, onOpenProfile, onRefreshDashboard, on
               Прямых обменов пока нет
             </div>
           ) : (
-            trades.map((t) => {
-              const isInit = currentUserId === t.initiator_id;
-              const otherId = isInit ? t.recipient_id : t.initiator_id;
-              const otherName = isInit ? t.recipient_name : t.initiator_name;
-              const st = STATUS_LABELS[t.status] || { text: t.status, cls: "bg-slate-800 text-slate-300" };
-              const iConfirmed = isInit ? t.initiator_confirmed : t.recipient_confirmed;
+            trades.map((tr) => {
+              const isInit = currentUserId === tr.initiator_id;
+              const otherId = isInit ? tr.recipient_id : tr.initiator_id;
+              const otherName = isInit ? tr.recipient_name : tr.initiator_name;
+              const st = STATUS_LABELS[tr.status] || {
+                text: tr.status,
+                cls: "bg-slate-800 text-slate-300",
+              };
+              const iConfirmed = isInit ? tr.initiator_confirmed : tr.recipient_confirmed;
 
               return (
-                <div key={t.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-3.5 text-xs">
+                <div key={tr.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-3.5 text-xs">
                   <div className="flex items-center justify-between">
                     <button
                       onClick={() => onOpenProfile(otherId)}
@@ -270,43 +283,49 @@ export function MarketTab({ currentUserId, onOpenProfile, onRefreshDashboard, on
 
                   <div className="mt-2.5 grid grid-cols-2 gap-2">
                     <div className="rounded-xl bg-slate-950 p-2">
-                      <div className="mb-1 text-[10px] text-slate-400">{t.initiator_name} отдаёт:</div>
-                      {t.initiator_cars.map((c) => (
-                        <div key={c.id} className="truncate text-[11px] text-white">
-                          • {c.model.brand} {c.model.model}
+                      <div className="mb-1 text-[10px] text-slate-400">{tr.initiator_name} отдаёт:</div>
+                      {tr.initiator_cars.map((c) => (
+                        <div key={c.id} className="mb-1 text-[11px] text-white">
+                          <div className="truncate">
+                            • {c.model.brand} {c.model.model}
+                          </div>
+                          <CarStatsBadges car={c} compact />
                         </div>
                       ))}
-                      {t.initiator_cash > 0 && (
+                      {tr.initiator_cash > 0 && (
                         <div className="mt-0.5 font-semibold text-emerald-400">
-                          + {fmtMoney(t.initiator_cash)}
+                          + {fmtMoney(tr.initiator_cash)}
                         </div>
                       )}
                     </div>
                     <div className="rounded-xl bg-slate-950 p-2">
-                      <div className="mb-1 text-[10px] text-slate-400">{t.recipient_name} отдаёт:</div>
-                      {t.recipient_cars.map((c) => (
-                        <div key={c.id} className="truncate text-[11px] text-white">
-                          • {c.model.brand} {c.model.model}
+                      <div className="mb-1 text-[10px] text-slate-400">{tr.recipient_name} отдаёт:</div>
+                      {tr.recipient_cars.map((c) => (
+                        <div key={c.id} className="mb-1 text-[11px] text-white">
+                          <div className="truncate">
+                            • {c.model.brand} {c.model.model}
+                          </div>
+                          <CarStatsBadges car={c} compact />
                         </div>
                       ))}
-                      {t.recipient_cash > 0 && (
+                      {tr.recipient_cash > 0 && (
                         <div className="mt-0.5 font-semibold text-emerald-400">
-                          + {fmtMoney(t.recipient_cash)}
+                          + {fmtMoney(tr.recipient_cash)}
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {t.status === "PENDING" && !isInit && (
+                  {tr.status === "PENDING" && !isInit && (
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       <button
-                        onClick={() => respondTrade(t.id, "REJECT")}
+                        onClick={() => respondTrade(tr.id, "REJECT")}
                         className="flex items-center justify-center gap-1 rounded-xl border border-rose-800/60 bg-rose-950/40 py-2 font-semibold text-rose-300"
                       >
                         <XIcon className="h-3.5 w-3.5" /> Отклонить
                       </button>
                       <button
-                        onClick={() => respondTrade(t.id, "ACCEPT")}
+                        onClick={() => respondTrade(tr.id, "ACCEPT")}
                         className="flex items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 font-semibold text-white"
                       >
                         <Check className="h-3.5 w-3.5" /> Принять
@@ -314,26 +333,26 @@ export function MarketTab({ currentUserId, onOpenProfile, onRefreshDashboard, on
                     </div>
                   )}
 
-                  {t.status === "PENDING" && isInit && (
+                  {tr.status === "PENDING" && isInit && (
                     <button
-                      onClick={() => cancelTrade(t.id)}
+                      onClick={() => cancelTrade(tr.id)}
                       className="mt-3 w-full rounded-xl border border-slate-700 py-2 text-slate-300 hover:text-white"
                     >
                       Отменить предложение
                     </button>
                   )}
 
-                  {t.status === "ACCEPTED_WAIT_CONFIRM" && (
+                  {tr.status === "ACCEPTED_WAIT_CONFIRM" && (
                     <div className="mt-3 flex gap-2">
                       <button
-                        onClick={() => cancelTrade(t.id)}
+                        onClick={() => cancelTrade(tr.id)}
                         className="rounded-xl border border-slate-700 px-3 py-2 text-slate-300"
                       >
                         Отмена
                       </button>
                       <button
                         disabled={iConfirmed}
-                        onClick={() => confirmTrade(t.id)}
+                        onClick={() => confirmTrade(tr.id)}
                         className="flex-1 rounded-xl bg-blue-600 py-2 font-bold text-white disabled:bg-slate-800 disabled:text-slate-400"
                       >
                         {iConfirmed ? "Ожидаем вторую сторону..." : "Подтвердить обмен"}

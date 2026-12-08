@@ -27,6 +27,8 @@ class CarModelOut(BaseModel):
     cv: int
     npc_sell_price: int
     image_slug: str
+    year_min: int = 2015
+    year_max: int = 2026
 
 
 class CarHistoryOut(BaseModel):
@@ -44,6 +46,13 @@ class UserCarOut(BaseModel):
     is_showcased: bool
     lock_type: CarLockType
     acquired_at: datetime
+    year: int | None = None
+    mileage_km: int | None = None
+    mileage_tier: str | None = None
+    docs_tier: str | None = None
+    final_cv: int = 0
+    npc_sell_price: int = 0
+    cv_multiplier: float = 1.0
 
 
 class UserCarDetailOut(UserCarOut):
@@ -76,6 +85,7 @@ class SeasonTransferRequest(BaseModel):
 class DashboardResponse(BaseModel):
     user_id: int
     display_name: str
+    avatar_url: str | None = None
     balance: int
     energy: int
     energy_max: int
@@ -87,6 +97,10 @@ class DashboardResponse(BaseModel):
     season_xp: int
     has_premium_pass: bool
     unread_notifications: int
+    profile_level: int = 1
+    profile_xp: int = 0
+    profile_xp_current: int = 0
+    profile_xp_next: int = 60
 
 
 class PassiveClaimResponse(BaseModel):
@@ -205,6 +219,7 @@ class PublicProfileOut(BaseModel):
     display_name: str
     avatar_url: str | None
     season_level: int
+    profile_level: int = 1
     has_premium_pass: bool
     total_cv: int
     season_likes_count: int
@@ -225,7 +240,7 @@ class ChatReportRequest(BaseModel):
 
 
 class StarInvoiceRequest(BaseModel):
-    product_type: Literal["PREMIUM_PASS", "ENERGY_PACK", "COSMETIC"]
+    product_type: Literal["PREMIUM_PASS", "ENERGY_PACK", "CONTAINER", "COSMETIC"]
     product_id: str
 
 
@@ -233,6 +248,6 @@ class StarWebhookRequest(BaseModel):
     event: Literal["successful_payment", "refunded_payment"]
     telegram_id: int
     telegram_charge_id: str
-    product_type: Literal["PREMIUM_PASS", "ENERGY_PACK", "COSMETIC"]
+    product_type: Literal["PREMIUM_PASS", "ENERGY_PACK", "CONTAINER", "COSMETIC"]
     product_id: str
     stars_amount: int

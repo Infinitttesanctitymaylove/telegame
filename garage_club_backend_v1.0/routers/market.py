@@ -1,24 +1,23 @@
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from auth import get_current_user
 from database import get_db
 from game_logic import (
-    MAX_CARS_PER_DEAL, MAX_MARKET_LISTINGS, TRADE_MIN_PASS_LEVEL,
+    MAX_MARKET_LISTINGS, TRADE_MIN_PASS_LEVEL, car_effective_cv,
     validate_market_price, validate_trade_balance
 )
 from models import (
-    CarHistory, CarLockType, CarModel, CarRarity, CurrencyLedger,
-    MarketListing, MarketListingCar, TradeOffer, TradeOfferCar,
-    TradeStatus, User, UserCar, UserSeasonState
+    CarHistory, CarLockType, CurrencyLedger, MarketListing, MarketListingCar,
+    TradeOffer, TradeOfferCar, TradeStatus, User, UserCar, UserSeasonState
 )
 from schemas import (
-    CreateDirectTradeRequest, CreateListingRequest, CreateMarketOfferRequest,
-    MarketListingOut, TradeOfferOut, TradeRespondRequest, UpdateListingRequest
+    CreateDirectTradeRequest, CreateListingRequest, MarketListingOut,
+    TradeOfferOut, TradeRespondRequest
 )
 from services import (
     add_notification, flush_passive, get_active_season,
@@ -153,7 +152,7 @@ async def create_listing(
     if any(c.lock_type != CarLockType.NONE for c in cars):
         raise HTTPException(409, "CAR_LOCKED_IN_DEAL")
 
-    total_cv = sum(c.model.cv for c in cars)
+    total_cv = sum(car_effective_cv(c) for c in cars)
     if not validate_market_price(total_cv, req.price):
         raise HTTPException(409, "PRICE_OUT_OF_CORRIDOR")
 
@@ -193,7 +192,6 @@ async def cancel_listing(
         c.lock_ref_id = None
 
     listing.status = "CANCELLED"
-    # Cancel pending market offers on this listing
     pending_offers = (
         await db.execute(
             select(TradeOffer).where(
@@ -244,7 +242,7 @@ async def buy_listing(
 
     buyer_uss.balance -= listing.price
     seller_uss.balance += listing.price
-    total_cv = sum(c.model.cv for c in cars)
+    total_cv = sum(car_effective_cv(c) for c in cars)
     seller_uss.total_cv = max(0, seller_uss.total_cv - total_cv)
     buyer_uss.total_cv += total_cv
 
@@ -308,8 +306,8 @@ async def create_direct_trade(
     if any(c.lock_type != CarLockType.NONE for c in init_cars + rec_cars):
         raise HTTPException(409, "CAR_LOCKED_IN_DEAL")
 
-    side_a = sum(c.model.cv for c in init_cars) + req.offer_cash
-    side_b = sum(c.model.cv for c in rec_cars) + req.request_cash
+    side_a = sum(car_effective_cv(c) for c in init_cars) + req.offer_cash
+    side_b = sum(car_effective_cv(c) for c in rec_cars) + req.request_cash
     if not validate_trade_balance(side_a, side_b):
         raise HTTPException(409, "TRADE_VALUE_IMBALANCE")
 
@@ -413,10 +411,11 @@ async def confirm_trade(
             expected_owner = offer.initiator_id if link.side == "INITIATOR" else offer.recipient_id
             if not c or c.owner_id != expected_owner or c.is_archived or c.lock_type != CarLockType.NONE:
                 raise HTTPException(409, "CAR_NO_LONGER_AVAILABLE")
+            eff = car_effective_cv(c)
             if link.side == "INITIATOR":
-                init_cv += c.model.cv
+                init_cv += eff
             else:
-                rec_cv += c.model.cv
+                rec_cv += eff
 
         flush_passive(init_uss, now)
         flush_passive(rec_uss, now)

@@ -1,3 +1,4 @@
+import { getIntlLocale } from "./i18n";
 import { BodyType, CarRarity } from "./types";
 
 export const RARITIES: CarRarity[] = [
@@ -21,13 +22,27 @@ export const BODY_TYPES: BodyType[] = [
   "Pickup",
 ];
 
-export const CONTAINERS: { rarity: CarRarity; price: number; subtitle: string }[] = [
-  { rarity: "Common", price: 1_000, subtitle: "98.9% Common · 1% Unc · 0.1% Rare" },
-  { rarity: "Uncommon", price: 2_500, subtitle: "98.9% Unc · 1% Rare · 0.1% Epic" },
-  { rarity: "Rare", price: 6_000, subtitle: "98.9% Rare · 1% Epic · 0.1% Leg" },
-  { rarity: "Epic", price: 25_000, subtitle: "98.9% Epic · 1% Leg · 0.1% Mythic" },
-  { rarity: "Legendary", price: 140_000, subtitle: "98.9% Leg · 1% Mythic · 0.1% Secret" },
-  { rarity: "Mythic", price: 900_000, subtitle: "99.5% Mythic · 0.5% Secret" },
+export const CONTAINERS: {
+  rarity: CarRarity;
+  price: number;
+  energyPrice: number;
+  subtitle: string;
+}[] = [
+  { rarity: "Common", price: 1_000, energyPrice: 10, subtitle: "98.9% Common · 1% Unc · 0.1% Rare" },
+  { rarity: "Uncommon", price: 2_500, energyPrice: 20, subtitle: "98.9% Unc · 1% Rare · 0.1% Epic" },
+  { rarity: "Rare", price: 6_000, energyPrice: 50, subtitle: "98.9% Rare · 1% Epic · 0.1% Leg" },
+  { rarity: "Epic", price: 25_000, energyPrice: 100, subtitle: "98.9% Epic · 1% Leg · 0.1% Mythic" },
+  { rarity: "Legendary", price: 140_000, energyPrice: 180, subtitle: "98.9% Leg · 1% Mythic · 0.1% Secret" },
+  { rarity: "Mythic", price: 900_000, energyPrice: 300, subtitle: "99.5% Mythic · 0.5% Secret" },
+];
+
+export const CRAFT_RECIPES: { from: CarRarity; to: CarRarity; required: number }[] = [
+  { from: "Common", to: "Uncommon", required: 5 },
+  { from: "Uncommon", to: "Rare", required: 5 },
+  { from: "Rare", to: "Epic", required: 5 },
+  { from: "Epic", to: "Legendary", required: 5 },
+  { from: "Legendary", to: "Mythic", required: 5 },
+  { from: "Mythic", to: "Secret", required: 10 },
 ];
 
 export const RARITY_STYLE: Record<
@@ -79,7 +94,7 @@ export const RARITY_STYLE: Record<
 };
 
 export function fmtMoney(val: number): string {
-  return "$" + Math.round(val).toLocaleString("ru-RU");
+  return "$" + Math.round(val).toLocaleString(getIntlLocale());
 }
 
 const API_URL =

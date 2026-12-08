@@ -8,31 +8,49 @@ from sqlalchemy import text
 
 import models  # noqa: F401
 from database import Base, engine
-from routers import activities, auth, chat, garage, market, payments, social
+from routers import activities, auth, chat, duels, garage, market, payments, social
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(
-            text("CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages (created_at)")
-        )
-        await conn.execute(
-            text("CREATE INDEX IF NOT EXISTS idx_wheel_spins_user_day ON wheel_spins (user_id, day_key)")
-        )
-    cleanup_task = asyncio.create_task(chat.chat_cleanup_loop())
+        # Safe additive migrations for existing DBs
+        migrations = [
+            "ALTER TABLE car_models ADD COLUMN IF NOT EXISTS year_min INTEGER DEFAULT 2015 NOT NULL",
+            "ALTER TABLE car_models ADD COLUMN IF NOT EXISTS year_max INTEGER DEFAULT 2026 NOT NULL",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_xp BIGINT DEFAULT 0 NOT NULL",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_level INTEGER DEFAULT 1 NOT NULL",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS claimed_profile_level INTEGER DEFAULT 1 NOT NULL",
+            "ALTER TABLE user_cars ADD COLUMN IF NOT EXISTS year INTEGER",
+            "ALTER TABLE user_cars ADD COLUMN IF NOT EXISTS mileage_km INTEGER",
+            "ALTER TABLE user_cars ADD COLUMN IF NOT EXISTS mileage_tier VARCHAR(16)",
+            "ALTER TABLE user_cars ADD COLUMN IF NOT EXISTS docs_tier VARCHAR(16)",
+            "ALTER TABLE user_cars ADD COLUMN IF NOT EXISTS final_cv BIGINT",
+            "ALTER TABLE duels ADD COLUMN IF NOT EXISTS creator_car_cv BIGINT",
+            "ALTER TABLE duels ADD COLUMN IF NOT EXISTS opponent_car_cv BIGINT",
+            "UPDATE user_cars uc SET final_cv = cm.cv FROM car_models cm WHERE uc.model_id = cm.id AND uc.final_cv IS NULL",
+            "CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages (created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_wheel_spins_user_day ON wheel_spins (user_id, day_key)",
+            "CREATE INDEX IF NOT EXISTS idx_duels_status_expires ON duels (status, expires_at)",
+        ]
+        for sql in migrations:
+            await conn.execute(text(sql))
+
+    chat_task = asyncio.create_task(chat.chat_cleanup_loop())
+    duel_task = asyncio.create_task(duels.duel_cleanup_loop())
     try:
         yield
     finally:
-        cleanup_task.cancel()
-        try:
-            await cleanup_task
-        except asyncio.CancelledError:
-            pass
+        for task in (chat_task, duel_task):
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
-app = FastAPI(title="GARAGE CLUB API", version="2.2.0", lifespan=lifespan)
+app = FastAPI(title="GARAGE CLUB API", version="2.3.0", lifespan=lifespan)
 
 os.makedirs("static/cars", exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -52,9 +70,10 @@ app.include_router(market.router)
 app.include_router(activities.router)
 app.include_router(social.router)
 app.include_router(chat.router)
+app.include_router(duels.router)
 app.include_router(payments.router)
 
 
 @app.get("/api/v1/health")
 async def health():
-    return {"status": "ok", "version": "2.2.0"}
+    return {"status": "ok", "version": "2.3.0"}

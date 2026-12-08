@@ -78,6 +78,8 @@ class CarModel(Base):
     rarity: Mapped[CarRarity] = mapped_column(Enum(CarRarity, name="car_rarity"), nullable=False)
     cv: Mapped[int] = mapped_column(BigInteger, nullable=False)
     image_slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    year_min: Mapped[int] = mapped_column(Integer, default=2015, nullable=False)
+    year_max: Mapped[int] = mapped_column(Integer, default=2026, nullable=False)
 
 
 class Season(Base):
@@ -111,6 +113,9 @@ class User(Base):
     avatar_url: Mapped[str | None] = mapped_column(Text)
     energy: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     energy_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    profile_xp: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    profile_level: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    claimed_profile_level: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     chat_muted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     chat_banned_perm: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     trade_banned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -160,9 +165,23 @@ class UserCar(Base):
     lock_type: Mapped[CarLockType] = mapped_column(Enum(CarLockType, name="car_lock_type"), default=CarLockType.NONE)
     lock_ref_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mileage_km: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mileage_tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    docs_tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    final_cv: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     acquired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     model: Mapped[CarModel] = relationship()
+
+
+class VasyaClaim(Base):
+    __tablename__ = "vasya_claims"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day_key: Mapped[str] = mapped_column(String(16), primary_key=True)
+    slot_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class CarHistory(Base):
@@ -274,6 +293,28 @@ class WheelSpin(Base):
     container_rarity: Mapped[str | None] = mapped_column(String(24))
     is_newbie_boost: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Duel(Base):
+    __tablename__ = "duels"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[int] = mapped_column(ForeignKey("seasons.id"), nullable=False)
+    creator_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    target_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    opponent_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    bet_amount: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    fee_amount: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    payout_amount: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", nullable=False)
+    winner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    creator_car_model_id: Mapped[int | None] = mapped_column(ForeignKey("car_models.id"), nullable=True)
+    opponent_car_model_id: Mapped[int | None] = mapped_column(ForeignKey("car_models.id"), nullable=True)
+    creator_car_cv: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    opponent_car_cv: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class UserQuestProgress(Base):

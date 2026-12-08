@@ -80,6 +80,17 @@ class ChatHub:
                 except Exception:
                     self.disconnect(uid, ws)
 
+    async def send_to_users(self, user_ids: set[int], payload: dict):
+        for uid in user_ids:
+            sockets = self.connections.get(uid)
+            if not sockets:
+                continue
+            for ws in list(sockets):
+                try:
+                    await ws.send_json(payload)
+                except Exception:
+                    self.disconnect(uid, ws)
+
 
 hub = ChatHub()
 
@@ -202,6 +213,7 @@ async def chat_websocket(ws: WebSocket, token: str | None = None, dev_telegram_i
                 {
                     "type": "chat.message",
                     "id": msg.id,
+                    "is_system": False,
                     "user_id": db_user.id,
                     "display_name": db_user.display_name,
                     "avatar_url": db_user.avatar_url,

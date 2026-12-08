@@ -11,9 +11,12 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  Star,
+  Plus,
 } from "lucide-react";
 import { apiRequest } from "../api";
 import { CONTAINERS, fmtMoney, RARITY_STYLE } from "../constants";
+import { useI18n } from "../i18n";
 import { isSoundMuted, playCoin, playSubTabSwitch, toggleSoundMuted } from "../sound";
 import {
   CarRarity,
@@ -25,6 +28,8 @@ import {
 import { ContainerOpenModal } from "../components/ContainerOpenModal";
 import { NotificationsModal } from "../components/NotificationsModal";
 import { WheelModal } from "../components/WheelModal";
+import { StarsShopModal } from "../components/StarsShopModal";
+import { LanguageMenuButton } from "../components/LanguageMenuButton";
 
 interface Props {
   dashboard: DashboardResponse | null;
@@ -41,11 +46,13 @@ function fmtExactMoney(val: number): string {
 }
 
 export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
-  const [opening, setOpening] = useState<CarRarity | null>(null);
+  const { t } = useI18n();
+  const [openingKey, setOpeningKey] = useState<string | null>(null);
   const [openedFrom, setOpenedFrom] = useState<CarRarity>("Common");
   const [dropResult, setDropResult] = useState<OpenContainerResponse | null>(null);
   const [showNotif, setShowNotif] = useState(false);
   const [showWheel, setShowWheel] = useState(false);
+  const [showStarsShop, setShowStarsShop] = useState(false);
   const [wheelStatus, setWheelStatus] = useState<WheelStatusResponse | null>(null);
   const [liveAccrued, setLiveAccrued] = useState(0);
   const [muted, setMuted] = useState<boolean>(() => isSoundMuted());
@@ -69,7 +76,7 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
   const handleToggleMute = () => {
     const next = toggleSoundMuted();
     setMuted(next);
-    onToast(next ? "Звук выключен" : "Звук включён");
+    onToast(next ? t("home.sound_off") : t("home.sound_on"));
   };
 
   const claimPassive = async () => {
@@ -78,27 +85,28 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
         method: "POST",
       });
       playCoin();
-      onToast(`Получено ${fmtMoney(res.claimed_amount)} пассивного дохода`);
+      onToast(t("home.passive_claimed", { amount: fmtMoney(res.claimed_amount) }));
       onRefresh();
     } catch (e) {
       onToast((e as Error).message);
     }
   };
 
-  const openContainer = async (rarity: CarRarity) => {
-    setOpening(rarity);
+  const openContainer = async (rarity: CarRarity, paymentMethod: "CASH" | "ENERGY") => {
+    const key = `${rarity}_${paymentMethod}`;
+    setOpeningKey(key);
     setOpenedFrom(rarity);
     try {
       const res = await apiRequest<OpenContainerResponse>("/containers/open", {
         method: "POST",
-        body: JSON.stringify({ rarity }),
+        body: JSON.stringify({ rarity, payment_method: paymentMethod }),
       });
       setDropResult(res);
       onRefresh();
     } catch (e) {
       onToast((e as Error).message);
     } finally {
-      setOpening(null);
+      setOpeningKey(null);
     }
   };
 
@@ -110,7 +118,7 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
         { method: "POST" }
       );
       playCoin();
-      onToast(`Продано NPC за ${fmtMoney(res.sold_for)}`);
+      onToast(t("home.sold_npc", { amount: fmtMoney(res.sold_for) }));
       setDropResult(null);
       onRefresh();
     } catch (e) {
@@ -119,7 +127,7 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
   };
 
   if (!dashboard) {
-    return <div className="py-12 text-center text-sm text-slate-500">Загрузка...</div>;
+    return <div className="py-12 text-center text-sm text-slate-500">{t("common.loading")}</div>;
   }
 
   const passivePct =
@@ -141,13 +149,22 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-amber-400">
+          <button
+            onClick={() => {
+              playSubTabSwitch();
+              setShowStarsShop(true);
+            }}
+            title={t("home.energy_hint")}
+            className="flex items-center gap-1 rounded-xl border border-amber-500/40 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-amber-400 transition hover:bg-slate-800"
+          >
             <Zap className="h-4 w-4 fill-amber-400" />
-            {dashboard.energy}/{dashboard.energy_max}
-          </div>
+            <span>{dashboard.energy}</span>
+            <Plus className="h-3 w-3 text-amber-300/80" />
+          </button>
+          <LanguageMenuButton />
           <button
             onClick={handleToggleMute}
-            title={muted ? "Включить звук" : "Выключить звук"}
+            title={muted ? t("home.sound_enable") : t("home.sound_disable")}
             className={`rounded-xl border border-slate-800 bg-slate-900 p-2 transition hover:bg-slate-800 ${
               muted ? "text-slate-500" : "text-slate-300"
             }`}
@@ -175,19 +192,18 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
       <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-xs text-slate-400">Пассивный доход (0,3%/ч · макс 6ч)</div>
+            <div className="text-xs text-slate-400">{t("home.passive_title")}</div>
             <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
               <span className="text-lg font-bold tabular-nums text-emerald-400">
                 {fmtExactMoney(liveAccrued)}
               </span>
               <span className="text-xs text-slate-500">
-                +{fmtExactMoney(dashboard.passive_per_hour)}/ч · гараж {fmtMoney(dashboard.total_cv)}
+                +{fmtExactMoney(dashboard.passive_per_hour)}/h ·{" "}
+                {t("home.passive_garage", { amount: fmtMoney(dashboard.total_cv) })}
               </span>
             </div>
             {dashboard.total_cv > 0 && !canClaim && (
-              <div className="mt-0.5 text-[10px] text-slate-500">
-                Сбор доступен от $1.00 (доход капает в реальном времени)
-              </div>
+              <div className="mt-0.5 text-[10px] text-slate-500">{t("home.passive_min_hint")}</div>
             )}
           </div>
           <button
@@ -195,7 +211,7 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
             onClick={claimPassive}
             className="flex shrink-0 items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500"
           >
-            <Coins className="h-4 w-4" /> Забрать
+            <Coins className="h-4 w-4" /> {t("home.claim")}
           </button>
         </div>
         <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
@@ -205,6 +221,28 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
           />
         </div>
       </div>
+
+      {/* Telegram Stars Shop Banner */}
+      <button
+        onClick={() => {
+          playSubTabSwitch();
+          setShowStarsShop(true);
+        }}
+        className="flex w-full items-center justify-between rounded-2xl border border-yellow-400/40 bg-gradient-to-r from-indigo-950/60 via-slate-900 to-amber-950/40 p-3.5 text-left transition hover:border-yellow-400/70 active:scale-[0.99]"
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-yellow-400/20 text-yellow-300">
+            <Star className="h-5 w-5 fill-yellow-300" />
+          </div>
+          <div>
+            <div className="text-xs font-bold text-white">{t("home.stars_shop_title")}</div>
+            <div className="mt-0.5 text-[11px] text-slate-400">{t("home.stars_shop_sub")}</div>
+          </div>
+        </div>
+        <span className="rounded-xl bg-yellow-400 px-3 py-1.5 text-xs font-bold text-slate-950">
+          {t("home.stars_shop_btn")}
+        </span>
+      </button>
 
       {/* Reward Wheel banner */}
       <button
@@ -220,19 +258,22 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
           </div>
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-              Колесо наград
+              {t("home.wheel_title")}
               {wheelStatus?.is_newbie_week && (
                 <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-                  <Sparkles className="h-2.5 w-2.5" /> ×1.5 СТАРТ
+                  <Sparkles className="h-2.5 w-2.5" /> {t("home.wheel_newbie")}
                 </span>
               )}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-400">
               {wheelStatus
                 ? wheelStatus.spins_left > 0
-                  ? `Доступно попыток: ${wheelStatus.spins_left}/${wheelStatus.daily_limit}`
-                  : "Все попытки на сегодня использованы"
-                : "Бесплатные награды каждый день"}
+                  ? t("home.wheel_spins_left", {
+                      left: wheelStatus.spins_left,
+                      limit: wheelStatus.daily_limit,
+                    })
+                  : t("home.wheel_spins_empty")
+                : t("home.wheel_default")}
             </div>
           </div>
         </div>
@@ -243,7 +284,7 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
               : "bg-slate-800 text-slate-400"
           }`}
         >
-          {wheelStatus && wheelStatus.spins_left > 0 ? "Крутить" : "Открыть"}
+          {wheelStatus && wheelStatus.spins_left > 0 ? t("home.wheel_spin") : t("home.wheel_open")}
         </span>
       </button>
 
@@ -258,7 +299,7 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
         <div className="flex-1 pr-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-white">
-              Season Pass · Уровень {dashboard.season_level}
+              {t("home.pass_level", { level: dashboard.season_level })}
             </span>
             <span className="text-slate-400">{dashboard.season_xp % 1000} / 1000 XP</span>
           </div>
@@ -274,34 +315,50 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
 
       {/* Containers */}
       <div>
-        <div className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-slate-200">
-          <Package className="h-4 w-4 text-blue-400" />
-          Контейнеры
+        <div className="mb-2.5 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <Package className="h-4 w-4 text-blue-400" />
+            {t("home.containers")}
+          </div>
+          <span className="text-[11px] text-slate-400">{t("home.energy_hint")}</span>
         </div>
         <div className="grid grid-cols-2 gap-2.5">
           {CONTAINERS.map((c) => {
             const st = RARITY_STYLE[c.rarity];
-            const canAfford = dashboard.balance >= c.price;
+            const canCash = dashboard.balance >= c.price;
+            const canEnergy = dashboard.energy >= c.energyPrice;
+            const busyCash = openingKey === `${c.rarity}_CASH`;
+            const busyEnergy = openingKey === `${c.rarity}_ENERGY`;
             return (
-              <button
+              <div
                 key={c.rarity}
-                disabled={opening !== null || !canAfford}
-                onClick={() => openContainer(c.rarity)}
-                className={`flex flex-col justify-between rounded-2xl border ${st.border} bg-gradient-to-br ${st.glow} p-3 text-left transition active:scale-[0.98] disabled:opacity-50`}
+                className={`flex flex-col justify-between rounded-2xl border ${st.border} bg-gradient-to-br ${st.glow} p-3 text-left`}
               >
                 <div>
                   <span className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${st.badge}`}>
                     {c.rarity}
                   </span>
-                  <div className="mt-2 text-[11px] leading-tight text-slate-400">{c.subtitle}</div>
+                  <div className="mt-1.5 text-[10px] leading-tight text-slate-400">{c.subtitle}</div>
                 </div>
-                <div className="mt-3 flex items-center justify-between">
-                  <span className="text-sm font-bold text-white">{fmtMoney(c.price)}</span>
-                  <span className="text-[11px] font-medium text-blue-400">
-                    {opening === c.rarity ? "..." : "Открыть"}
-                  </span>
+                <div className="mt-3 space-y-1.5">
+                  <button
+                    disabled={openingKey !== null || !canCash}
+                    onClick={() => openContainer(c.rarity, "CASH")}
+                    className="flex w-full items-center justify-between rounded-xl bg-slate-950/80 px-2.5 py-1.5 text-xs font-bold text-white ring-1 ring-slate-700/70 transition hover:bg-slate-900 active:scale-[0.98] disabled:opacity-45"
+                  >
+                    <span>{busyCash ? "..." : fmtMoney(c.price)}</span>
+                    <Wallet className="h-3.5 w-3.5 text-emerald-400" />
+                  </button>
+                  <button
+                    disabled={openingKey !== null || !canEnergy}
+                    onClick={() => openContainer(c.rarity, "ENERGY")}
+                    className="flex w-full items-center justify-between rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-xs font-bold text-amber-300 ring-1 ring-amber-500/40 transition hover:bg-amber-500/25 active:scale-[0.98] disabled:opacity-40"
+                  >
+                    <span>{busyEnergy ? "..." : `${c.energyPrice} ⚡`}</span>
+                    <Zap className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  </button>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -317,6 +374,18 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
           />
         )}
       </AnimatePresence>
+
+      {showStarsShop && (
+        <StarsShopModal
+          onClose={() => setShowStarsShop(false)}
+          onPurchased={onRefresh}
+          onContainerOpened={(rarity, res) => {
+            setOpenedFrom(rarity);
+            setDropResult(res);
+          }}
+          onToast={onToast}
+        />
+      )}
 
       {showWheel && (
         <WheelModal

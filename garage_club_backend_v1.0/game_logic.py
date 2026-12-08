@@ -15,6 +15,65 @@ CONTAINER_PRICES: dict[CarRarity, int] = {
     CarRarity.Mythic: 900_000,
 }
 
+CONTAINER_ENERGY_PRICES: dict[CarRarity, int] = {
+    CarRarity.Common: 10,
+    CarRarity.Uncommon: 20,
+    CarRarity.Rare: 50,
+    CarRarity.Epic: 100,
+    CarRarity.Legendary: 180,
+    CarRarity.Mythic: 300,
+}
+
+PROFILE_XP_BY_RARITY: dict[CarRarity, int] = {
+    CarRarity.Common: 10,
+    CarRarity.Uncommon: 20,
+    CarRarity.Rare: 50,
+    CarRarity.Epic: 100,
+    CarRarity.Legendary: 180,
+    CarRarity.Mythic: 300,
+}
+
+PROFILE_MAX_LEVEL = 100
+
+
+def _build_profile_level_thresholds() -> list[int]:
+    # Hardcore hyperbolic progression: L=1 -> 0 XP, L=2 -> 60 XP, L=8 -> 2,400 XP, L=100 -> ~3.7M XP
+    thresholds = [0]
+    for L in range(1, PROFILE_MAX_LEVEL):
+        raw = 40 + 15 * (L ** 1.75) + 20_000_000 / ((108 - L) ** 2) - 20_000_000 / (107 ** 2)
+        step = max(10, int(round(raw / 10.0) * 10))
+        thresholds.append(thresholds[-1] + step)
+    return thresholds
+
+
+PROFILE_LEVEL_THRESHOLDS: list[int] = _build_profile_level_thresholds()
+
+
+def compute_profile_level(total_xp: int) -> tuple[int, int, int]:
+    """Returns (level [1..100], xp_into_current_level, xp_needed_for_next_level)."""
+    xp = max(0, int(total_xp))
+    level = 1
+    for lvl in range(2, PROFILE_MAX_LEVEL + 1):
+        if xp >= PROFILE_LEVEL_THRESHOLDS[lvl - 1]:
+            level = lvl
+        else:
+            break
+    if level >= PROFILE_MAX_LEVEL:
+        return PROFILE_MAX_LEVEL, 0, 0
+    cur_base = PROFILE_LEVEL_THRESHOLDS[level - 1]
+    next_base = PROFILE_LEVEL_THRESHOLDS[level]
+    return level, xp - cur_base, next_base - cur_base
+
+
+CRAFT_RECIPES: dict[CarRarity, tuple[CarRarity, int]] = {
+    CarRarity.Common: (CarRarity.Uncommon, 5),
+    CarRarity.Uncommon: (CarRarity.Rare, 5),
+    CarRarity.Rare: (CarRarity.Epic, 5),
+    CarRarity.Epic: (CarRarity.Legendary, 5),
+    CarRarity.Legendary: (CarRarity.Mythic, 5),
+    CarRarity.Mythic: (CarRarity.Secret, 10),
+}
+
 DROP_TABLES: dict[CarRarity, list[tuple[CarRarity, int]]] = {
     CarRarity.Common: [(CarRarity.Common, 989), (CarRarity.Uncommon, 10), (CarRarity.Rare, 1)],
     CarRarity.Uncommon: [(CarRarity.Uncommon, 989), (CarRarity.Rare, 10), (CarRarity.Epic, 1)],
@@ -23,6 +82,46 @@ DROP_TABLES: dict[CarRarity, list[tuple[CarRarity, int]]] = {
     CarRarity.Legendary: [(CarRarity.Legendary, 989), (CarRarity.Mythic, 10), (CarRarity.Secret, 1)],
     CarRarity.Mythic: [(CarRarity.Mythic, 995), (CarRarity.Secret, 5)],
 }
+
+# Instance Multipliers (E[K] = 1.000 for each factor)
+MILEAGE_TIERS: list[tuple[str, int, float]] = [
+    ("ZERO", 5, 1.36),
+    ("LOW", 20, 1.12),
+    ("MEDIUM", 45, 1.00),
+    ("HIGH", 20, 0.88),
+    ("HUGE", 10, 0.82),
+]
+
+MILEAGE_RANGES_KM: dict[str, dict[str, tuple[int, int]]] = {
+    "LOW_RARITY": {
+        "ZERO": (0, 1_000),
+        "LOW": (1_000, 25_000),
+        "MEDIUM": (25_000, 100_000),
+        "HIGH": (100_000, 220_000),
+        "HUGE": (220_000, 400_000),
+    },
+    "MID_RARITY": {
+        "ZERO": (0, 500),
+        "LOW": (500, 12_000),
+        "MEDIUM": (12_000, 50_000),
+        "HIGH": (50_000, 100_000),
+        "HUGE": (100_000, 150_000),
+    },
+    "HIGH_RARITY": {
+        "ZERO": (0, 200),
+        "LOW": (200, 5_000),
+        "MEDIUM": (5_000, 18_000),
+        "HIGH": (18_000, 35_000),
+        "HUGE": (35_000, 60_000),
+    },
+}
+
+DOCS_TIERS: list[tuple[str, int, float]] = [
+    ("IDEAL", 15, 1.20),
+    ("CLEAN", 55, 1.00),
+    ("DUPLICATE", 20, 0.92),
+    ("TAXI", 10, 0.86),
+]
 
 MINIGAME_REWARDS: dict[int, int] = {
     5: 2_000,
@@ -69,8 +168,12 @@ WEEKLY_ALL_BONUS_ENERGY = 40
 NPC_TAX_MULTIPLIER = Decimal("0.87")
 PASSIVE_HOURLY_RATE = Decimal("0.003")
 PASSIVE_MAX_HOURS = Decimal("6")
-ENERGY_MAX = 100
-ENERGY_REGEN_SECONDS = 600
+
+# Energy: 1 energy per 6 minutes = 60 energy per 6 hours (capped at 6h offline accumulation, no total cap)
+ENERGY_REGEN_SECONDS = 360
+ENERGY_REGEN_MAX_HOURS = 6
+ENERGY_MAX = 60
+
 SHOWCASE_LIMIT = 12
 TRADE_MIN_PASS_LEVEL = 3
 MAX_MARKET_LISTINGS = 3
@@ -95,24 +198,79 @@ def pick_random_car(models: list):
     return secrets.choice(models)
 
 
+def _weighted_pick(items: list[tuple[str, int, float]]) -> tuple[str, float]:
+    total = sum(w for _, w, _ in items)
+    r = secrets.randbelow(total)
+    acc = 0
+    for key, w, mult in items:
+        acc += w
+        if r < acc:
+            return key, mult
+    return items[0][0], items[0][2]
+
+
+def roll_car_instance(model) -> dict:
+    ymin = getattr(model, "year_min", 2015) or 2015
+    ymax = getattr(model, "year_max", 2026) or 2026
+    if ymax < ymin:
+        ymax = ymin
+
+    if ymax == ymin:
+        year = ymin
+        k_year = 1.0
+    else:
+        year = ymin + secrets.randbelow(ymax - ymin + 1)
+        k_year = 0.90 + 0.20 * ((year - ymin) / (ymax - ymin))
+
+    mileage_tier, k_mileage = _weighted_pick(MILEAGE_TIERS)
+    if model.rarity in (CarRarity.Common, CarRarity.Uncommon):
+        bracket = "LOW_RARITY"
+    elif model.rarity in (CarRarity.Rare, CarRarity.Epic):
+        bracket = "MID_RARITY"
+    else:
+        bracket = "HIGH_RARITY"
+
+    km_lo, km_hi = MILEAGE_RANGES_KM[bracket][mileage_tier]
+    mileage_km = km_lo + secrets.randbelow(max(1, km_hi - km_lo + 1))
+
+    docs_tier, k_docs = _weighted_pick(DOCS_TIERS)
+    final_cv = max(1, int(round(model.cv * k_year * k_mileage * k_docs)))
+
+    return {
+        "year": year,
+        "mileage_km": mileage_km,
+        "mileage_tier": mileage_tier,
+        "docs_tier": docs_tier,
+        "final_cv": final_cv,
+    }
+
+
+def car_effective_cv(car) -> int:
+    if getattr(car, "final_cv", None) is not None:
+        return int(car.final_cv)
+    return int(car.model.cv)
+
+
 def npc_sell_price(cv: int) -> int:
     return int(round(cv * float(NPC_TAX_MULTIPLIER)))
 
 
 def compute_energy(energy: int, updated_at: datetime, now: datetime | None = None) -> tuple[int, datetime]:
     now = now or datetime.now(timezone.utc)
-    if energy >= ENERGY_MAX:
-        return energy, now
     elapsed = max(0, int((now - updated_at).total_seconds()))
+    max_gained = (ENERGY_REGEN_MAX_HOURS * 3600) // ENERGY_REGEN_SECONDS  # 60 energy per 6h
+    max_window_seconds = max_gained * ENERGY_REGEN_SECONDS
+
+    if elapsed >= max_window_seconds:
+        return energy + max_gained, now
+
     gained = elapsed // ENERGY_REGEN_SECONDS
     if gained == 0:
         return energy, updated_at
-    new_energy = min(ENERGY_MAX, energy + gained)
-    if new_energy == ENERGY_MAX:
-        return ENERGY_MAX, now
+
     rem_seconds = elapsed % ENERGY_REGEN_SECONDS
     new_ts = datetime.fromtimestamp(now.timestamp() - rem_seconds, tz=timezone.utc)
-    return new_energy, new_ts
+    return energy + gained, new_ts
 
 
 def compute_passive_income(
@@ -163,7 +321,6 @@ def build_minigame_question(mode: str, all_models: list, now: datetime) -> dict:
     else:
         target_idx = _find_price_bracket_index(target.cv)
         correct_label = PRICE_BRACKETS[target_idx][2]
-        # Pick 3 nearby brackets so choices are realistic and never overlap
         candidate_indices = [
             i for i in range(len(PRICE_BRACKETS))
             if i != target_idx and abs(i - target_idx) <= 3
@@ -174,7 +331,6 @@ def build_minigame_question(mode: str, all_models: list, now: datetime) -> dict:
             distractors.append(PRICE_BRACKETS[pick][2])
 
     options = distractors + [correct_label]
-    # Fisher-Yates shuffle via secrets
     for i in range(len(options) - 1, 0, -1):
         j = secrets.randbelow(i + 1)
         options[i], options[j] = options[j], options[i]

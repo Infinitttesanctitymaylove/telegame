@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-import { apiRequest, initTelegramAuth } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { apiRequest, formatError, initTelegramAuth } from "./api";
+import { I18nProvider } from "./i18n";
 import { BottomNav } from "./components/BottomNav";
 import { PublicProfileModal } from "./components/PublicProfileModal";
 import { DirectTradeModal } from "./components/DirectTradeModal";
+import { SeasonPassPromoModal } from "./components/SeasonPassPromoModal";
 import { HomeTab } from "./tabs/HomeTab";
 import { GarageTab } from "./tabs/GarageTab";
 import { MarketTab } from "./tabs/MarketTab";
@@ -11,16 +13,19 @@ import { ProfileTab } from "./tabs/ProfileTab";
 import { ChatTab } from "./tabs/ChatTab";
 import { DashboardResponse, TabKey } from "./types";
 
-export default function App() {
+function AppContent() {
   const [tab, setTab] = useState<TabKey>("home");
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [viewingUserId, setViewingUserId] = useState<number | null>(null);
   const [tradeTarget, setTradeTarget] = useState<{ id: number; name: string } | null>(null);
+  const [showPassPromo, setShowPassPromo] = useState(false);
+  const promoCheckedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3000);
+    const text = formatError(msg);
+    setToast(text);
+    setTimeout(() => setToast((cur) => (cur === text ? null : cur)), 3000);
   }, []);
 
   const refreshDashboard = useCallback(() => {
@@ -32,6 +37,15 @@ export default function App() {
   useEffect(() => {
     initTelegramAuth().finally(refreshDashboard);
   }, [refreshDashboard]);
+
+  // Show Season Pass offer once per fresh app launch (if player doesn't own it yet)
+  useEffect(() => {
+    if (!dashboard || promoCheckedRef.current) return;
+    promoCheckedRef.current = true;
+    if (!dashboard.has_premium_pass) {
+      setShowPassPromo(true);
+    }
+  }, [dashboard]);
 
   return (
     <div className="min-h-screen bg-slate-950 pb-20 text-slate-100">
@@ -67,9 +81,22 @@ export default function App() {
           />
         )}
         {tab === "chat" && (
-          <ChatTab onOpenProfile={setViewingUserId} onToast={showToast} />
+          <ChatTab
+            currentUserId={dashboard?.user_id ?? null}
+            onOpenProfile={setViewingUserId}
+            onRefreshDashboard={refreshDashboard}
+            onToast={showToast}
+          />
         )}
       </main>
+
+      {showPassPromo && (
+        <SeasonPassPromoModal
+          onClose={() => setShowPassPromo(false)}
+          onPurchased={refreshDashboard}
+          onToast={showToast}
+        />
+      )}
 
       {viewingUserId !== null && (
         <PublicProfileModal
@@ -78,6 +105,10 @@ export default function App() {
           onStartTrade={(target) => {
             setViewingUserId(null);
             setTradeTarget(target);
+          }}
+          onDuelCreated={() => {
+            refreshDashboard();
+            setTab("chat");
           }}
           onToast={showToast}
         />
@@ -100,5 +131,13 @@ export default function App() {
 
       <BottomNav active={tab} onChange={setTab} />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <I18nProvider>
+      <AppContent />
+    </I18nProvider>
   );
 }

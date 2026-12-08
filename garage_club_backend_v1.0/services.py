@@ -6,11 +6,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from game_logic import (
-    DAILY_QUESTS, WEEKLY_QUESTS, compute_passive_income,
-    current_daily_key, current_weekly_key, npc_sell_price
+    DAILY_QUESTS, PROFILE_XP_BY_RARITY, WEEKLY_QUESTS, car_effective_cv,
+    compute_passive_income, compute_profile_level, current_daily_key,
+    current_weekly_key, npc_sell_price
 )
 from models import (
-    CarModel, Notification, Season, User, UserBlock,
+    CarModel, CarRarity, Notification, Season, User, UserBlock,
     UserCar, UserQuestProgress, UserSeasonState
 )
 from schemas import CarModelOut, UserCarOut
@@ -47,7 +48,18 @@ def flush_passive(uss: UserSeasonState, now: datetime) -> None:
     uss.passive_updated_at = now
 
 
-def to_model_out(m: CarModel) -> CarModelOut:
+def add_profile_xp(user: User, container_rarity: CarRarity) -> int:
+    gained = PROFILE_XP_BY_RARITY.get(container_rarity, 0)
+    if gained <= 0:
+        return 0
+    user.profile_xp = (user.profile_xp or 0) + gained
+    lvl, _, _ = compute_profile_level(user.profile_xp)
+    user.profile_level = lvl
+    return gained
+
+
+def to_model_out(m: CarModel, cv_override: int | None = None) -> CarModelOut:
+    eff_cv = cv_override if cv_override is not None else m.cv
     return CarModelOut(
         id=m.id,
         code=m.code,
@@ -55,13 +67,18 @@ def to_model_out(m: CarModel) -> CarModelOut:
         model=m.model,
         body_type=m.body_type,
         rarity=m.rarity,
-        cv=m.cv,
-        npc_sell_price=npc_sell_price(m.cv),
+        cv=eff_cv,
+        npc_sell_price=npc_sell_price(eff_cv),
         image_slug=m.image_slug,
+        year_min=getattr(m, "year_min", 2015),
+        year_max=getattr(m, "year_max", 2026),
     )
 
 
 def to_car_out(car: UserCar) -> UserCarOut:
+    eff_cv = car_effective_cv(car)
+    base_cv = car.model.cv or 1
+    mult = round(eff_cv / base_cv, 2)
     return UserCarOut(
         id=car.id,
         model=to_model_out(car.model),
@@ -69,6 +86,13 @@ def to_car_out(car: UserCar) -> UserCarOut:
         is_showcased=car.is_showcased,
         lock_type=car.lock_type,
         acquired_at=car.acquired_at,
+        year=car.year,
+        mileage_km=car.mileage_km,
+        mileage_tier=car.mileage_tier,
+        docs_tier=car.docs_tier,
+        final_cv=eff_cv,
+        npc_sell_price=npc_sell_price(eff_cv),
+        cv_multiplier=mult,
     )
 
 
@@ -166,13 +190,12 @@ async def set_achievement_progress(
 async def sync_user_achievements(db: AsyncSession, user: User, season_id: int) -> None:
     from sqlalchemy import func, or_
     from models import (
-        CarRarity, CurrencyLedger, Friendship, GarageLike,
-        MinigameSession, UserCar, UserSeasonState
+        CurrencyLedger, Friendship, GarageLike,
+        MinigameSession, UserCar
     )
 
     uss = await get_or_create_season_state(db, user.id, season_id)
 
-    # Unique models ever owned
     unique_models = (
         await db.execute(
             select(func.count(func.distinct(UserCar.model_id))).where(UserCar.owner_id == user.id)
@@ -181,7 +204,6 @@ async def sync_user_achievements(db: AsyncSession, user: User, season_id: int) -
     for code in ("col_10", "col_50", "col_150", "col_all"):
         await set_achievement_progress(db, user.id, code, unique_models)
 
-    # Has Legendary / Secret
     has_leg = (
         await db.execute(
             select(func.count(UserCar.id))
@@ -202,15 +224,12 @@ async def sync_user_achievements(db: AsyncSession, user: User, season_id: int) -
     if has_sec > 0:
         await set_achievement_progress(db, user.id, "col_secret", 1)
 
-    # Openings
     for code in ("open_10", "open_100", "open_500"):
         await set_achievement_progress(db, user.id, code, user.total_containers)
 
-    # Trades
     for code in ("trade_1", "trade_25", "trade_100"):
         await set_achievement_progress(db, user.id, code, user.total_trades)
 
-    # Showcase count
     showcase_cnt = (
         await db.execute(
             select(func.count(UserCar.id)).where(
@@ -223,7 +242,6 @@ async def sync_user_achievements(db: AsyncSession, user: User, season_id: int) -
     ).scalar_one()
     await set_achievement_progress(db, user.id, "soc_showcase", showcase_cnt)
 
-    # Friends count
     friends_cnt = (
         await db.execute(
             select(func.count()).select_from(Friendship).where(
@@ -234,7 +252,6 @@ async def sync_user_achievements(db: AsyncSession, user: User, season_id: int) -
     ).scalar_one()
     await set_achievement_progress(db, user.id, "soc_friends_5", friends_cnt)
 
-    # Visits & Likes
     await set_achievement_progress(db, user.id, "soc_visits_50", uss.season_garages_visited)
     likes_total = (
         await db.execute(select(func.count()).select_from(GarageLike).where(GarageLike.target_id == user.id))
@@ -242,7 +259,6 @@ async def sync_user_achievements(db: AsyncSession, user: User, season_id: int) -
     for code in ("soc_likes_50", "soc_likes_250"):
         await set_achievement_progress(db, user.id, code, likes_total)
 
-    # Minigame wins & max streak
     mg_wins = (
         await db.execute(
             select(func.count(MinigameSession.id)).where(
@@ -263,7 +279,6 @@ async def sync_user_achievements(db: AsyncSession, user: User, season_id: int) -
     ).scalar_one()
     await set_achievement_progress(db, user.id, "act_streak_11", max_streak)
 
-    # Passive income total collected
     passive_total = (
         await db.execute(
             select(func.coalesce(func.sum(CurrencyLedger.delta), 0)).where(
@@ -274,6 +289,5 @@ async def sync_user_achievements(db: AsyncSession, user: User, season_id: int) -
     ).scalar_one()
     await set_achievement_progress(db, user.id, "act_passive_100k", int(passive_total))
 
-    # Seasonal achievements
     await set_achievement_progress(db, user.id, "sea_pass_30", uss.season_xp // 1000, season_id=season_id)
     await set_achievement_progress(db, user.id, "sea_cv_1m", uss.total_cv, season_id=season_id)

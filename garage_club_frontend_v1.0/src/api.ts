@@ -1,3 +1,5 @@
+import { getCurrentLang, getIntlLocale, tStatic } from "./i18n";
+
 const API_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? "/api/v1" : "http://127.0.0.1:8080/api/v1");
@@ -12,6 +14,22 @@ function resolveWsUrl(): string {
 }
 
 const WS_URL = resolveWsUrl();
+
+export function formatError(code: string): string {
+  const errKey = `err.${code}`;
+  const translated = tStatic(errKey);
+  if (translated !== errKey) return translated;
+
+  if (code.startsWith("MIN_DUEL_BET_")) {
+    const amount = Number(code.replace("MIN_DUEL_BET_", ""));
+    if (!Number.isNaN(amount)) {
+      return tStatic("err.MIN_DUEL_BET", {
+        amount: "$" + amount.toLocaleString(getIntlLocale()),
+      });
+    }
+  }
+  return code;
+}
 
 let authToken: string | null = localStorage.getItem("gc_token");
 let devTelegramId: number = Number(localStorage.getItem("gc_dev_tg_id") || "100001");
@@ -39,6 +57,7 @@ export function getWsUrl(): string {
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "Accept-Language": getCurrentLang(),
     ...(options.headers as Record<string, string> | undefined),
   };
 
@@ -54,7 +73,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const code = typeof data.detail === "string" ? data.detail : `HTTP_${res.status}`;
-    throw new Error(code);
+    throw new Error(formatError(code));
   }
   return data as T;
 }

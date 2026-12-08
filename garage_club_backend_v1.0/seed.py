@@ -1,7 +1,8 @@
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from database import SessionLocal, engine, Base
 from models import (
@@ -9,7 +10,11 @@ from models import (
     CosmeticSlot, PassRewardType, Season, SeasonPassReward
 )
 
-CATALOG_XLSX = "GARAGE_CLUB_catalog_350_v1.0.xlsx"
+CATALOG_XLSX = (
+    "GARAGE_CLUB_catalog_350_v1.1.xlsx"
+    if os.path.exists("GARAGE_CLUB_catalog_350_v1.1.xlsx")
+    else "GARAGE_CLUB_catalog_350_v1.0.xlsx"
+)
 
 SEASON_1_COSMETICS = [
     ("s1_bg_free", CosmeticSlot.PROFILE_BG, "Оформление профиля S1"),
@@ -26,7 +31,6 @@ SEASON_1_COSMETICS = [
     ("s1_title_f22", CosmeticSlot.CHAT_TITLE, "Титул «Гонщик S1»"),
 ]
 
-# (level, free_spec, prem_spec)
 SEASON_PASS_TABLE = [
     (1,  ("CASH", 3000), ("CASH", 3750)),
     (2,  ("ENERGY", 15), ("ENERGY", 25)),
@@ -97,11 +101,16 @@ ACHIEVEMENTS_DATA = [
 async def run_seed():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("ALTER TABLE car_models ADD COLUMN IF NOT EXISTS year_min INTEGER DEFAULT 2015 NOT NULL"))
+        await conn.execute(text("ALTER TABLE car_models ADD COLUMN IF NOT EXISTS year_max INTEGER DEFAULT 2026 NOT NULL"))
 
     df = pd.read_excel(CATALOG_XLSX, sheet_name="Каталог 350")
+    has_years = "year_min" in df.columns and "year_max" in df.columns
 
     async with SessionLocal() as db:
         for _, row in df.iterrows():
+            ymin = int(row["year_min"]) if has_years and pd.notna(row["year_min"]) else 2015
+            ymax = int(row["year_max"]) if has_years and pd.notna(row["year_max"]) else 2026
             stmt = pg_insert(CarModel).values(
                 code=str(row["ID"]).strip(),
                 brand=str(row["Марка"]).strip(),
@@ -110,7 +119,12 @@ async def run_seed():
                 rarity=CarRarity(str(row["Редкость"]).strip()),
                 cv=int(row["Коллекционная стоимость ($)"]),
                 image_slug=str(row["image_slug"]).strip(),
-            ).on_conflict_do_nothing(index_elements=["code"])
+                year_min=ymin,
+                year_max=ymax,
+            ).on_conflict_do_update(
+                index_elements=["code"],
+                set_={"year_min": ymin, "year_max": ymax},
+            )
             await db.execute(stmt)
         await db.commit()
 
@@ -132,7 +146,6 @@ async def run_seed():
             await db.commit()
             await db.refresh(season)
 
-        cosmetic_map: dict[str, int] = {}
         for code, slot, name in SEASON_1_COSMETICS:
             stmt = pg_insert(CosmeticItem).values(
                 code=code, slot=slot, name=name, season_id=season.id
@@ -173,7 +186,7 @@ async def run_seed():
             await db.execute(stmt)
 
         await db.commit()
-        print("Seed completed: 350 cars, Season 1, 60 pass rewards, 30 achievements.")
+        print(f"Seed completed from {CATALOG_XLSX}: 350 cars (years updated), Season 1, 60 pass rewards, 30 achievements.")
 
 
 if __name__ == "__main__":

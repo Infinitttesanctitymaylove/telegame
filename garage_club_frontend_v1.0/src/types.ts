@@ -17,6 +17,9 @@ export type BodyType =
   | "Track / Race"
   | "Pickup";
 
+export type MileageTier = "ZERO" | "LOW" | "MEDIUM" | "HIGH" | "HUGE";
+export type DocsTier = "IDEAL" | "CLEAN" | "DUPLICATE" | "TAXI";
+
 export type TabKey = "home" | "garage" | "market" | "activities" | "profile" | "chat";
 
 export interface CarModelOut {
@@ -29,6 +32,8 @@ export interface CarModelOut {
   cv: number;
   npc_sell_price: number;
   image_slug: string;
+  year_min?: number;
+  year_max?: number;
 }
 
 export interface UserCarOut {
@@ -38,6 +43,14 @@ export interface UserCarOut {
   is_showcased: boolean;
   lock_type: "NONE" | "MARKET_LISTING" | "MARKET_OFFER" | "DIRECT_TRADE";
   acquired_at: string;
+  year?: number | null;
+  mileage_km?: number | null;
+  mileage_tier?: MileageTier | null;
+  docs_tier?: DocsTier | null;
+  final_cv?: number;
+  npc_sell_price?: number;
+  cv_multiplier?: number;
+  vasya_payout?: number;
 }
 
 export interface CarHistoryOut {
@@ -55,6 +68,7 @@ export interface UserCarDetailOut extends UserCarOut {
 export interface DashboardResponse {
   user_id: number;
   display_name: string;
+  avatar_url?: string | null;
   balance: number;
   energy: number;
   energy_max: number;
@@ -66,6 +80,33 @@ export interface DashboardResponse {
   season_xp: number;
   has_premium_pass: boolean;
   unread_notifications: number;
+  profile_level: number;
+  profile_xp: number;
+  profile_xp_current: number;
+  profile_xp_next: number;
+}
+
+export interface VasyaOrderOut {
+  slot_index: number;
+  tier: "MASS" | "MEDIUM" | "SPECIAL";
+  multiplier: number;
+  payout_pct: number;
+  xp_bonus: number;
+  allowed_rarities: CarRarity[] | null;
+  brand: string | null;
+  body_type: BodyType | null;
+  model_id: number | null;
+  model_name: string | null;
+  quality_kind: "DOCS" | "MILEAGE";
+  quality_value: string;
+  claimed: boolean;
+  matching_cars: UserCarOut[];
+}
+
+export interface VasyaOrdersResponse {
+  day_key: string;
+  next_reset_at: string;
+  orders: VasyaOrderOut[];
 }
 
 export interface OpenContainerResponse {
@@ -115,6 +156,7 @@ export interface PublicProfileOut {
   display_name: string;
   avatar_url: string | null;
   season_level: number;
+  profile_level?: number;
   has_premium_pass: boolean;
   total_cv: number;
   season_likes_count: number;
@@ -190,6 +232,27 @@ export interface WheelSpinResponse {
   is_newbie_week: boolean;
   newbie_days_left: number;
   new_balance: number;
+}
+
+export interface DuelOut {
+  id: string;
+  creator_id: number;
+  creator_name: string;
+  creator_avatar: string | null;
+  target_id: number | null;
+  target_name: string | null;
+  opponent_id: number | null;
+  opponent_name: string | null;
+  bet_amount: number;
+  fee_amount: number;
+  payout_amount: number;
+  status: "OPEN" | "COMPLETED" | "CANCELLED" | "EXPIRED";
+  winner_id: number | null;
+  winner_name: string | null;
+  creator_car: CarModelOut | null;
+  opponent_car: CarModelOut | null;
+  expires_at: string;
+  created_at: string;
 }
 
 export interface QuestItem {
