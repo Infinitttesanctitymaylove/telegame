@@ -107,3 +107,7 @@ export function carImageUrl(slug: string): string {
   if (cdn) return `${cdn}/${slug}`;
   return `${API_ORIGIN}/static/cars/${slug}`;
 }
+
+export function containerImageUrl(rarity: CarRarity): string {
+  return `/containers/${rarity.toLowerCase()}.png`;
+}

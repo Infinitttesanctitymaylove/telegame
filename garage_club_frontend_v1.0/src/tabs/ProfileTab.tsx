@@ -1,10 +1,40 @@
-import { useEffect, useState } from "react";
-import { Award, Search, Shield, Trophy, UserCheck } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Award,
+  Copy,
+  Gift,
+  Search,
+  Send,
+  Shield,
+  Ticket,
+  Trophy,
+  UserCheck,
+  Users,
+} from "lucide-react";
 import { apiRequest, getDevTelegramId, setDevTelegramId } from "../api";
+import { ClanPanel } from "../components/ClanPanel";
 import { fmtMoney } from "../constants";
 import { getIntlLocale, useI18n } from "../i18n";
 import { playCoin, playSubTabSwitch } from "../sound";
 import { AchievementItem, DashboardResponse, LeaderboardEntry, UserSearchItem } from "../types";
+
+interface ReferralFriendItem {
+  user_id: number;
+  display_name: string;
+  profile_level: number;
+  lvl5_ready: boolean;
+  lvl5_claimed: boolean;
+  mythic_today_ready: boolean;
+  mythic_today_claimed: boolean;
+}
+
+interface ReferralsResponse {
+  bot_username: string;
+  referral_link: string;
+  total_invited: number;
+  claimable_count: number;
+  referrals: ReferralFriendItem[];
+}
 
 interface Props {
   dashboard: DashboardResponse | null;
@@ -15,18 +45,47 @@ interface Props {
 
 export function ProfileTab({ dashboard, onOpenProfile, onRefreshDashboard, onToast }: Props) {
   const { t } = useI18n();
-  const [subTab, setSubTab] = useState<"me" | "top" | "ach">("me");
+  const [subTab, setSubTab] = useState<"me" | "clans" | "top" | "ach">("me");
   const [boardType, setBoardType] = useState<"cv" | "likes">("cv");
   const [leaders, setLeaders] = useState<LeaderboardEntry[]>([]);
   const [achievements, setAchievements] = useState<AchievementItem[]>([]);
+  const [referrals, setReferrals] = useState<ReferralsResponse | null>(null);
+  const [clanBadge, setClanBadge] = useState(0);
+  const [promoCode, setPromoCode] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [claimingKey, setClaimingKey] = useState<string | null>(null);
   const [devIdInput, setDevIdInput] = useState(String(getDevTelegramId()));
   const [searchQ, setSearchQ] = useState("");
   const [searchResults, setSearchResults] = useState<UserSearchItem[]>([]);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
+  const loadReferrals = useCallback(() => {
+    apiRequest<ReferralsResponse>("/referrals/me")
+      .then(setReferrals)
+      .catch(() => {});
+  }, []);
+
+  const loadAchievements = useCallback(() => {
+    apiRequest<AchievementItem[]>("/achievements")
+      .then(setAchievements)
+      .catch(() => {});
+  }, []);
+
+  const loadClanBadge = useCallback(() => {
+    apiRequest<{ badge_count?: number }>("/clans/me")
+      .then((r) => setClanBadge(r.badge_count || 0))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     setAvatarFailed(false);
   }, [dashboard?.avatar_url]);
+
+  useEffect(() => {
+    loadReferrals();
+    loadAchievements();
+    loadClanBadge();
+  }, [dashboard?.user_id, loadReferrals, loadAchievements, loadClanBadge]);
 
   useEffect(() => {
     if (subTab === "top") {
@@ -35,9 +94,9 @@ export function ProfileTab({ dashboard, onOpenProfile, onRefreshDashboard, onToa
         .catch(() => {});
     }
     if (subTab === "ach") {
-      apiRequest<AchievementItem[]>("/achievements").then(setAchievements).catch(() => {});
+      loadAchievements();
     }
-  }, [subTab, boardType]);
+  }, [subTab, boardType, loadAchievements]);
 
   const runSearch = async () => {
     try {
@@ -58,33 +117,135 @@ export function ProfileTab({ dashboard, onOpenProfile, onRefreshDashboard, onToa
     onRefreshDashboard();
   };
 
+  const redeemPromo = async () => {
+    const code = promoCode.trim();
+    if (!code || promoBusy) return;
+    setPromoBusy(true);
+    try {
+      const res = await apiRequest<{
+        code: string;
+        reward_cash: number;
+        reward_energy: number;
+      }>("/promo/redeem", {
+        method: "POST",
+        body: JSON.stringify({ code }),
+      });
+      playCoin();
+      setPromoCode("");
+      const parts: string[] = [];
+      if (res.reward_cash > 0) parts.push(`+${fmtMoney(res.reward_cash)}`);
+      if (res.reward_energy > 0) parts.push(`+${res.reward_energy} ⚡`);
+      onToast(`Промокод ${res.code}: ${parts.join(" и ") || "активирован!"}`);
+      onRefreshDashboard();
+    } catch (e) {
+      onToast((e as Error).message);
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
+  const shareToTelegram = () => {
+    if (!referrals) return;
+    const text = "Залетай в Garage Club! По моей ссылке сразу получишь +$5 000 на первые кейсы 🚗🔥";
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(
+      referrals.referral_link
+    )}&text=${encodeURIComponent(text)}`;
+
+    const tg = (
+      window as unknown as {
+        Telegram?: { WebApp?: { openTelegramLink?: (url: string) => void } };
+      }
+    ).Telegram?.WebApp;
+
+    if (tg?.openTelegramLink) {
+      tg.openTelegramLink(shareUrl);
+    } else {
+      window.open(shareUrl, "_blank");
+    }
+  };
+
+  const copyReferralLink = async () => {
+    if (!referrals) return;
+    try {
+      await navigator.clipboard.writeText(referrals.referral_link);
+      onToast("Ссылка скопирована!");
+    } catch {
+      onToast(referrals.referral_link);
+    }
+  };
+
+  const claimLvl5 = async (friendId: number) => {
+    const key = `lvl5_${friendId}`;
+    setClaimingKey(key);
+    try {
+      const res = await apiRequest<{ cash: number; energy: number }>(
+        `/referrals/${friendId}/claim-lvl5`,
+        { method: "POST" }
+      );
+      playCoin();
+      onToast(`Получено +${fmtMoney(res.cash)} и +${res.energy} ⚡!`);
+      loadReferrals();
+      onRefreshDashboard();
+    } catch (e) {
+      onToast((e as Error).message);
+    } finally {
+      setClaimingKey(null);
+    }
+  };
+
+  const claimMythic = async (friendId: number) => {
+    const key = `mythic_${friendId}`;
+    setClaimingKey(key);
+    try {
+      const res = await apiRequest<{ cash: number }>(
+        `/referrals/${friendId}/claim-mythic`,
+        { method: "POST" }
+      );
+      playCoin();
+      onToast(`Бонус за Mythic друга: +${fmtMoney(res.cash)}!`);
+      loadReferrals();
+      onRefreshDashboard();
+    } catch (e) {
+      onToast((e as Error).message);
+    } finally {
+      setClaimingKey(null);
+    }
+  };
+
   const profLvl = dashboard?.profile_level ?? 1;
   const profCur = dashboard?.profile_xp_current ?? 0;
   const profNext = dashboard?.profile_xp_next ?? 60;
   const profPct =
     profLvl >= 100 ? 100 : profNext > 0 ? Math.min(100, Math.round((profCur / profNext) * 100)) : 0;
 
+  const achClaimableCount = achievements.filter((a) => a.unlocked && !a.claimed).length;
+  const refClaimableCount = referrals?.claimable_count ?? 0;
+
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900 p-1">
+      <div className="grid grid-cols-4 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1">
         {(
           [
-            ["me", t("ptab.me")],
-            ["top", t("ptab.top")],
-            ["ach", t("ptab.ach")],
+            ["me", t("ptab.me"), refClaimableCount > 0],
+            ["clans", "Клан", clanBadge > 0],
+            ["top", t("ptab.top"), false],
+            ["ach", t("ptab.ach"), achClaimableCount > 0],
           ] as const
-        ).map(([k, lbl]) => (
+        ).map(([k, lbl, hasDot]) => (
           <button
             key={k}
             onClick={() => {
               if (subTab !== k) playSubTabSwitch();
               setSubTab(k);
             }}
-            className={`rounded-xl py-2 text-xs font-semibold transition ${
+            className={`relative truncate rounded-xl px-1 py-2 text-[11px] font-semibold transition ${
               subTab === k ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
             }`}
           >
             {lbl}
+            {hasDot && (
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-slate-900" />
+            )}
           </button>
         ))}
       </div>
@@ -163,25 +324,170 @@ export function ProfileTab({ dashboard, onOpenProfile, onRefreshDashboard, onToa
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-            <div className="text-xs font-semibold text-slate-300">{t("ptab.dev_title")}</div>
-            <p className="mt-1 text-[11px] text-slate-500">{t("ptab.dev_desc")}</p>
+          {/* Promo codes card */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+            <div className="flex items-center gap-2 text-xs font-bold text-white">
+              <Ticket className="h-4 w-4 text-amber-400" />
+              Промокод
+            </div>
             <div className="mt-2.5 flex gap-2">
               <input
-                type="number"
-                value={devIdInput}
-                onChange={(e) => setDevIdInput(e.target.value)}
-                className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                value={promoCode}
+                onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                onKeyDown={(e) => e.key === "Enter" && redeemPromo()}
+                placeholder="ВВЕДИТЕ КОД"
+                maxLength={32}
+                className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-white placeholder:text-slate-600 focus:border-amber-400 focus:outline-none"
               />
               <button
-                onClick={switchDevAccount}
-                className="rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+                disabled={promoBusy || !promoCode.trim()}
+                onClick={redeemPromo}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:opacity-45"
               >
-                {t("ptab.dev_btn")}
+                {promoBusy ? "..." : "Активировать"}
               </button>
             </div>
           </div>
+
+          {/* Telegram Referrals card */}
+          <div className="rounded-2xl border border-blue-500/30 bg-gradient-to-br from-blue-950/30 via-slate-900 to-slate-900 p-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold text-white">
+                <Users className="h-4 w-4 text-blue-400" />
+                Пригласи друзей в Telegram
+              </div>
+              <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                Друзей: {referrals?.total_invited ?? 0}
+              </span>
+            </div>
+
+            <div className="mt-2.5 space-y-1 text-[11px] text-slate-300">
+              <div className="flex items-center gap-1.5">
+                <Gift className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span>
+                  Другу сразу <b className="text-emerald-400">+$5 000</b> при входе по ссылке
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Gift className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>
+                  Тебе <b className="text-amber-300">+$25 000 и +50 ⚡</b>, когда друг апнет 5 LVL
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Gift className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                <span>
+                  Каждый день <b className="text-rose-300">+$30 000</b>, если друг открыл Mythic-кейс
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={shareToTelegram}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white transition hover:bg-blue-500 active:scale-[0.98]"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Отправить другу в Telegram
+              </button>
+              <button
+                onClick={copyReferralLink}
+                title="Копировать ссылку"
+                className="flex items-center justify-center rounded-xl border border-slate-700 bg-slate-950 px-3 text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <Copy className="h-4 w-4" />
+              </button>
+            </div>
+
+            {referrals && referrals.referrals.length > 0 && (
+              <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-3">
+                {referrals.referrals.map((f) => (
+                  <div
+                    key={f.user_id}
+                    className="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        onClick={() => onOpenProfile(f.user_id)}
+                        className="truncate font-semibold text-blue-300 hover:underline"
+                      >
+                        {f.display_name}
+                      </button>
+                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+                        LVL {f.profile_level}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {f.lvl5_ready ? (
+                        <button
+                          disabled={claimingKey === `lvl5_${f.user_id}`}
+                          onClick={() => claimLvl5(f.user_id)}
+                          className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                        >
+                          Забрать $25 000 + 50 ⚡
+                        </button>
+                      ) : f.lvl5_claimed ? (
+                        <span className="rounded-lg bg-emerald-950/60 px-2 py-1 text-[10px] font-semibold text-emerald-400">
+                          5 LVL получен ✓
+                        </span>
+                      ) : (
+                        <span className="rounded-lg bg-slate-900 px-2 py-1 text-[10px] text-slate-400">
+                          До награды: {f.profile_level}/5 LVL
+                        </span>
+                      )}
+
+                      {f.mythic_today_ready ? (
+                        <button
+                          disabled={claimingKey === `mythic_${f.user_id}`}
+                          onClick={() => claimMythic(f.user_id)}
+                          className="rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-400 disabled:opacity-50"
+                        >
+                          Mythic сегодня: +$30 000
+                        </button>
+                      ) : f.mythic_today_claimed ? (
+                        <span className="rounded-lg bg-rose-950/50 px-2 py-1 text-[10px] font-semibold text-rose-300">
+                          Mythic сегодня получен ✓
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {!import.meta.env.PROD && (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+              <div className="text-xs font-semibold text-slate-300">{t("ptab.dev_title")}</div>
+              <p className="mt-1 text-[11px] text-slate-500">{t("ptab.dev_desc")}</p>
+              <div className="mt-2.5 flex gap-2">
+                <input
+                  type="number"
+                  value={devIdInput}
+                  onChange={(e) => setDevIdInput(e.target.value)}
+                  className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+                <button
+                  onClick={switchDevAccount}
+                  className="rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+                >
+                  {t("ptab.dev_btn")}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
+      )}
+
+      {subTab === "clans" && (
+        <ClanPanel
+          currentUserId={dashboard?.user_id ?? null}
+          onOpenProfile={onOpenProfile}
+          onRefreshDashboard={onRefreshDashboard}
+          onToast={onToast}
+          onBadgeChange={setClanBadge}
+        />
       )}
 
       {subTab === "top" && (
@@ -313,9 +619,7 @@ export function ProfileTab({ dashboard, onOpenProfile, onRefreshDashboard, onToa
                           await apiRequest(`/achievements/${a.code}/claim`, { method: "POST" });
                           playCoin();
                           onToast(t("ptab.ach_claimed_toast", { title: a.title }));
-                          apiRequest<AchievementItem[]>("/achievements")
-                            .then(setAchievements)
-                            .catch(() => {});
+                          loadAchievements();
                           onRefreshDashboard();
                         } catch (e) {
                           onToast((e as Error).message);

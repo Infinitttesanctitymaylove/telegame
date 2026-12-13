@@ -78,24 +78,124 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   return data as T;
 }
 
-export async function initTelegramAuth(): Promise<void> {
-  const tg = (
-    window as unknown as {
-      Telegram?: { WebApp?: { ready: () => void; expand: () => void; initData?: string } };
+interface TgWebAppLike {
+  ready: () => void;
+  expand: () => void;
+  initData?: string;
+  platform?: string;
+  isFullscreen?: boolean;
+  requestFullscreen?: () => void;
+  exitFullscreen?: () => void;
+  disableVerticalSwipes?: () => void;
+  setHeaderColor?: (color: string) => void;
+  setBackgroundColor?: (color: string) => void;
+  initDataUnsafe?: { start_param?: string };
+}
+
+export function getTelegramWebApp(): TgWebAppLike | undefined {
+  return (window as unknown as { Telegram?: { WebApp?: TgWebAppLike } }).Telegram?.WebApp;
+}
+
+export function toggleTelegramFullscreen(): boolean {
+  const tg = getTelegramWebApp();
+  if (!tg?.requestFullscreen) return false;
+  try {
+    if (tg.isFullscreen && tg.exitFullscreen) {
+      tg.exitFullscreen();
+      return false;
     }
-  ).Telegram?.WebApp;
-  if (!tg) return;
-  tg.ready();
-  tg.expand();
-  if (tg.initData && tg.initData.length > 0) {
+    tg.requestFullscreen();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getStartParam(): string | null {
+  const tg = getTelegramWebApp();
+  if (tg?.initDataUnsafe?.start_param) {
+    return tg.initDataUnsafe.start_param;
+  }
+
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("startapp") || params.get("tgWebAppStartParam");
+  }
+  return null;
+}
+
+export interface InitAuthResult {
+  refBonus: number;
+  joinedClanName: string | null;
+}
+
+export async function initTelegramAuth(): Promise<InitAuthResult> {
+  const tg = getTelegramWebApp();
+  if (tg) {
+    tg.ready();
+    tg.expand();
     try {
-      const resp = await apiRequest<{ access_token: string }>("/auth/telegram", {
-        method: "POST",
-        body: JSON.stringify({ init_data: tg.initData }),
-      });
-      setAuthToken(resp.access_token);
+      tg.setHeaderColor?.("#020617");
+      tg.setBackgroundColor?.("#020617");
+      tg.disableVerticalSwipes?.();
+      const platform = (tg.platform || "").toLowerCase();
+      const isMobile =
+        platform === "ios" ||
+        platform === "android" ||
+        platform === "android_x" ||
+        /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+      if (isMobile && tg.requestFullscreen && !tg.isFullscreen) {
+        tg.requestFullscreen();
+      }
     } catch {
-      setAuthToken(null);
+      // ignore on older Telegram clients
+    }
+
+    if (tg.initData && tg.initData.length > 0) {
+      try {
+        const resp = await apiRequest<{ access_token: string }>("/auth/telegram", {
+          method: "POST",
+          body: JSON.stringify({ init_data: tg.initData }),
+        });
+        setAuthToken(resp.access_token);
+      } catch {
+        setAuthToken(null);
+      }
     }
   }
+
+  let refBonus = 0;
+  let joinedClanName: string | null = null;
+
+  const startParam = getStartParam();
+  if (startParam && startParam.startsWith("ref_")) {
+    try {
+      const res = await apiRequest<{ bound: boolean; bonus_cash: number }>("/referrals/bind", {
+        method: "POST",
+        body: JSON.stringify({ start_param: startParam }),
+      });
+      if (res.bound && res.bonus_cash > 0) {
+        refBonus = res.bonus_cash;
+      }
+    } catch {
+      // ignore invalid/already-bound referral
+    }
+  } else if (startParam && startParam.startsWith("clan_")) {
+    const clanId = Number(startParam.replace("clan_", ""));
+    if (clanId > 0) {
+      try {
+        const res = await apiRequest<{ joined: boolean; clan_name: string }>(
+          `/clans/${clanId}/join`,
+          { method: "POST" }
+        );
+        if (res.joined) {
+          joinedClanName = res.clan_name;
+        }
+      } catch {
+        // ignore if already in a clan or full
+      }
+    }
+  }
+
+  return { refBonus, joinedClanName };
 }

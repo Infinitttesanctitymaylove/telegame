@@ -15,7 +15,7 @@ import {
   Plus,
 } from "lucide-react";
 import { apiRequest } from "../api";
-import { CONTAINERS, fmtMoney, RARITY_STYLE } from "../constants";
+import { containerImageUrl, CONTAINERS, fmtMoney, RARITY_STYLE } from "../constants";
 import { useI18n } from "../i18n";
 import { isSoundMuted, playCoin, playSubTabSwitch, toggleSoundMuted } from "../sound";
 import {
@@ -36,6 +36,7 @@ interface Props {
   onRefresh: () => void;
   onGoTab: (tab: TabKey) => void;
   onToast: (msg: string) => void;
+  onWheelStatusChange?: (status: WheelStatusResponse) => void;
 }
 
 function fmtExactMoney(val: number): string {
@@ -45,7 +46,38 @@ function fmtExactMoney(val: number): string {
   return fmtMoney(val);
 }
 
-export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
+function ContainerThumb({ rarity }: { rarity: CarRarity }) {
+  const [failed, setFailed] = useState(false);
+  const st = RARITY_STYLE[rarity];
+
+  if (failed) {
+    return (
+      <div className="my-2 flex h-20 w-full items-center justify-center rounded-xl bg-slate-950/40">
+        <Package className={`h-9 w-9 ${st.text}`} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="my-2 flex h-20 w-full items-center justify-center overflow-hidden rounded-xl bg-slate-950/30 p-1">
+      <img
+        src={containerImageUrl(rarity)}
+        alt={rarity}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="h-full w-full object-contain drop-shadow-md"
+      />
+    </div>
+  );
+}
+
+export function HomeTab({
+  dashboard,
+  onRefresh,
+  onGoTab,
+  onToast,
+  onWheelStatusChange,
+}: Props) {
   const { t } = useI18n();
   const [openingKey, setOpeningKey] = useState<string | null>(null);
   const [openedFrom, setOpenedFrom] = useState<CarRarity>("Common");
@@ -58,8 +90,13 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
   const [muted, setMuted] = useState<boolean>(() => isSoundMuted());
 
   useEffect(() => {
-    apiRequest<WheelStatusResponse>("/wheel").then(setWheelStatus).catch(() => {});
-  }, [dashboard?.user_id]);
+    apiRequest<WheelStatusResponse>("/wheel")
+      .then((res) => {
+        setWheelStatus(res);
+        onWheelStatusChange?.(res);
+      })
+      .catch(() => {});
+  }, [dashboard?.user_id, onWheelStatusChange]);
 
   useEffect(() => {
     if (!dashboard) return;
@@ -250,8 +287,11 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
           playSubTabSwitch();
           setShowWheel(true);
         }}
-        className="flex w-full items-center justify-between rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-950/40 via-slate-900 to-slate-900 p-3.5 text-left transition hover:border-amber-400/70 active:scale-[0.99]"
+        className="relative flex w-full items-center justify-between rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-950/40 via-slate-900 to-slate-900 p-3.5 text-left transition hover:border-amber-400/70 active:scale-[0.99]"
       >
+        {wheelStatus && wheelStatus.spins_left > 0 && (
+          <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full bg-rose-500 ring-2 ring-slate-950" />
+        )}
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
             <Gift className="h-5 w-5" />
@@ -338,9 +378,10 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
                   <span className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${st.badge}`}>
                     {c.rarity}
                   </span>
-                  <div className="mt-1.5 text-[10px] leading-tight text-slate-400">{c.subtitle}</div>
+                  <ContainerThumb rarity={c.rarity} />
+                  <div className="text-[10px] leading-tight text-slate-400">{c.subtitle}</div>
                 </div>
-                <div className="mt-3 space-y-1.5">
+                <div className="mt-2.5 space-y-1.5">
                   <button
                     disabled={openingKey !== null || !canCash}
                     onClick={() => openContainer(c.rarity, "CASH")}
@@ -393,6 +434,7 @@ export function HomeTab({ dashboard, onRefresh, onGoTab, onToast }: Props) {
           onClose={() => setShowWheel(false)}
           onSpun={(next) => {
             setWheelStatus(next);
+            onWheelStatusChange?.(next);
             onRefresh();
           }}
           onToast={onToast}

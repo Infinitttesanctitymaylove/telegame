@@ -7,8 +7,21 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 import models  # noqa: F401
+import models_v11  # noqa: F401
+import models_v12  # noqa: F401
 from database import Base, engine
-from routers import activities, auth, chat, duels, garage, market, payments, social
+from routers import (
+    activities,
+    auth,
+    chat,
+    clans,
+    duels,
+    garage,
+    market,
+    payments,
+    promo_referrals,
+    social,
+)
 
 
 @asynccontextmanager
@@ -39,10 +52,11 @@ async def lifespan(_: FastAPI):
 
     chat_task = asyncio.create_task(chat.chat_cleanup_loop())
     duel_task = asyncio.create_task(duels.duel_cleanup_loop())
+    war_task = asyncio.create_task(clans.clan_war_cleanup_loop())
     try:
         yield
     finally:
-        for task in (chat_task, duel_task):
+        for task in (chat_task, duel_task, war_task):
             task.cancel()
             try:
                 await task
@@ -50,7 +64,7 @@ async def lifespan(_: FastAPI):
                 pass
 
 
-app = FastAPI(title="GARAGE CLUB API", version="2.3.0", lifespan=lifespan)
+app = FastAPI(title="GARAGE CLUB API", version="2.5.0", lifespan=lifespan)
 
 os.makedirs("static/cars", exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -72,8 +86,10 @@ app.include_router(social.router)
 app.include_router(chat.router)
 app.include_router(duels.router)
 app.include_router(payments.router)
+app.include_router(promo_referrals.router)
+app.include_router(clans.router)
 
 
 @app.get("/api/v1/health")
 async def health():
-    return {"status": "ok", "version": "2.3.0"}
+    return {"status": "ok", "version": "2.5.0"}
