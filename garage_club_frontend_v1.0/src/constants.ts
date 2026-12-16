@@ -109,5 +109,5 @@ export function carImageUrl(slug: string): string {
 }
 
 export function containerImageUrl(rarity: CarRarity): string {
-  return `/containers/${rarity.toLowerCase()}.png`;
+  return `/containers/${rarity.toLowerCase()}.webp`;
 }
