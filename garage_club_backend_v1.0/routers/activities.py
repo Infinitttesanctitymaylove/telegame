@@ -34,9 +34,20 @@ from services import (
 router = APIRouter(prefix="/api/v1", tags=["activities"])
 
 NEWBIE_WHEEL_DAYS = 7
-WHEEL_SPINS_NORMAL = 1
+WHEEL_SPINS_NORMAL = 3
 WHEEL_SPINS_NEWBIE = 3
+WHEEL_RESET_HOURS = 12
 WHEEL_NEWBIE_MULTIPLIER = 1.5
+
+
+def _wheel_window(now: datetime) -> tuple[datetime, datetime, str]:
+    dkey = current_daily_key(now)
+    if now.hour < WHEEL_RESET_HOURS:
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        start = now.replace(hour=WHEEL_RESET_HOURS, minute=0, second=0, microsecond=0)
+    end = start + timedelta(hours=WHEEL_RESET_HOURS)
+    return start, end, dkey
 
 WHEEL_TIER_ORDER: list[CarRarity] = [
     CarRarity.Common,
@@ -318,19 +329,16 @@ async def get_wheel_status(
     db: AsyncSession = Depends(get_db),
 ):
     now = datetime.now(timezone.utc)
-    dkey = current_daily_key(now)
+    window_start, next_reset, dkey = _wheel_window(now)
     is_newbie, days_left, daily_limit, newbie_until = _wheel_meta(user, now)
+    conds = [WheelSpin.user_id == user.id, WheelSpin.day_key == dkey]
+    if hasattr(WheelSpin, "created_at"):
+        conds.append(WheelSpin.created_at >= window_start)
     spins_used = (
-        await db.execute(
-            select(func.count(WheelSpin.id)).where(
-                WheelSpin.user_id == user.id,
-                WheelSpin.day_key == dkey,
-            )
-        )
+        await db.execute(select(func.count(WheelSpin.id)).where(*conds))
     ).scalar_one()
     tier, next_tier = await _get_user_wheel_tier(db, user.id)
     sectors = _build_wheel_sectors(tier)
-    next_reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     return {
         "spins_used": spins_used,
         "daily_limit": daily_limit,
@@ -352,18 +360,16 @@ async def spin_wheel(
     db: AsyncSession = Depends(get_db),
 ):
     now = datetime.now(timezone.utc)
-    dkey = current_daily_key(now)
+    window_start, next_reset, dkey = _wheel_window(now)
     season = await get_active_season(db)
     db_user = (await db.execute(select(User).where(User.id == user.id).with_for_update())).scalar_one()
     is_newbie, days_left, daily_limit, _ = _wheel_meta(db_user, now)
 
+    conds = [WheelSpin.user_id == db_user.id, WheelSpin.day_key == dkey]
+    if hasattr(WheelSpin, "created_at"):
+        conds.append(WheelSpin.created_at >= window_start)
     spins_used = (
-        await db.execute(
-            select(func.count(WheelSpin.id)).where(
-                WheelSpin.user_id == db_user.id,
-                WheelSpin.day_key == dkey,
-            )
-        )
+        await db.execute(select(func.count(WheelSpin.id)).where(*conds))
     ).scalar_one()
     if spins_used >= daily_limit:
         raise HTTPException(400, "NO_SPINS_LEFT")
@@ -423,6 +429,7 @@ async def spin_wheel(
         "is_newbie_week": is_newbie,
         "newbie_days_left": days_left,
         "new_balance": uss.balance,
+        "next_reset_at": next_reset.isoformat(),
         "wheel_tier": tier.value,
         "next_wheel_tier": next_tier.value if next_tier else None,
     }
@@ -592,6 +599,23 @@ async def claim_minigame(
     return MinigameClaimResponse(cash_reward=reward, xp_gained=MINIGAME_XP_REWARD, new_balance=uss.balance)
 
 
+def _quest_energy_reward(meta: dict, defs: dict, is_weekly: bool) -> int:
+    if "energy" in meta and meta["energy"] is not None:
+        return max(8, min(15, int(meta["energy"])))
+    xps = sorted({int(m.get("xp", 100)) for m in defs.values()})
+    xp_val = int(meta.get("xp", 100))
+    pos = xps.index(xp_val) if xp_val in xps else 0
+    ratio = pos / max(1, len(xps) - 1) if len(xps) > 1 else 0.5
+    if is_weekly:
+        return int(round(12 + ratio * 3))  # 12..15 energy
+    return int(round(8 + ratio * 4))  # 8..12 energy
+
+
+def _all_quests_bonus_xp(defs: dict, fallback_xp: int) -> int:
+    total = sum(int(m.get("xp", 0)) for m in defs.values())
+    return total if total > 0 else fallback_xp
+
+
 @router.get("/quests")
 async def get_quests(
     user: User = Depends(get_current_user),
@@ -613,7 +637,7 @@ async def get_quests(
     ).scalars().all()
     prog_map = {(r.quest_code, r.period_key): r for r in rows}
 
-    def fmt(defs, pkey):
+    def fmt(defs, pkey, is_weekly: bool):
         out = []
         for code, meta in defs.items():
             rec = prog_map.get((code, pkey))
@@ -623,16 +647,19 @@ async def get_quests(
                 "description": _quest_description(code, meta),
                 "progress": min(meta["target"], rec.progress) if rec else 0,
                 "target": meta["target"],
-                "xp": meta["xp"],
+                "xp": 0,
+                "energy": _quest_energy_reward(meta, defs, is_weekly),
                 "claimed": rec.claimed if rec else False,
             })
         return out
 
     return {
-        "daily": fmt(DAILY_QUESTS, dkey),
-        "weekly": fmt(WEEKLY_QUESTS, wkey),
+        "daily": fmt(DAILY_QUESTS, dkey, False),
+        "weekly": fmt(WEEKLY_QUESTS, wkey, True),
         "daily_bonus_claimed": prog_map.get(("daily_all_bonus", dkey), None) is not None,
         "weekly_bonus_claimed": prog_map.get(("weekly_all_bonus", wkey), None) is not None,
+        "daily_bonus_xp": _all_quests_bonus_xp(DAILY_QUESTS, 500),
+        "weekly_bonus_xp": _all_quests_bonus_xp(WEEKLY_QUESTS, 1500),
     }
 
 
@@ -651,7 +678,7 @@ async def claim_quest(
         is_daily = quest_code == "daily_all_bonus"
         defs = DAILY_QUESTS if is_daily else WEEKLY_QUESTS
         pkey = dkey if is_daily else wkey
-        bonus = DAILY_ALL_BONUS_ENERGY if is_daily else WEEKLY_ALL_BONUS_ENERGY
+        bonus_xp = _all_quests_bonus_xp(defs, 500 if is_daily else 1500)
 
         existing = (
             await db.execute(
@@ -679,21 +706,19 @@ async def claim_quest(
         if len(rows) < len(defs) or any(r.progress < r.target for r in rows):
             raise HTTPException(400, "NOT_ALL_QUESTS_COMPLETED")
 
-        db_user = (await db.execute(select(User).where(User.id == user.id).with_for_update())).scalar_one()
-        energy, _ = compute_energy(db_user.energy, db_user.energy_updated_at, now)
-        db_user.energy = energy + bonus
-        db_user.energy_updated_at = now
+        uss = await get_or_create_season_state(db, user.id, season.id, lock=True)
+        uss.season_xp += bonus_xp
         db.add(UserQuestProgress(
             user_id=user.id, season_id=season.id, quest_code=quest_code,
             period_key=pkey, progress=1, target=1, claimed=True,
         ))
         await db.commit()
-        return {"energy_gained": bonus, "energy": db_user.energy}
+        return {"xp_gained": bonus_xp, "season_xp": uss.season_xp}
 
     if quest_code in DAILY_QUESTS:
-        meta, pkey = DAILY_QUESTS[quest_code], dkey
+        meta, defs, pkey, is_weekly = DAILY_QUESTS[quest_code], DAILY_QUESTS, dkey, False
     elif quest_code in WEEKLY_QUESTS:
-        meta, pkey = WEEKLY_QUESTS[quest_code], wkey
+        meta, defs, pkey, is_weekly = WEEKLY_QUESTS[quest_code], WEEKLY_QUESTS, wkey, True
     else:
         raise HTTPException(404, "QUEST_NOT_FOUND")
 
@@ -712,11 +737,14 @@ async def claim_quest(
     if rec.claimed:
         raise HTTPException(409, "ALREADY_CLAIMED")
 
+    energy_reward = _quest_energy_reward(meta, defs, is_weekly)
     rec.claimed = True
-    uss = await get_or_create_season_state(db, user.id, season.id, lock=True)
-    uss.season_xp += meta["xp"]
+    db_user = (await db.execute(select(User).where(User.id == user.id).with_for_update())).scalar_one()
+    energy, _ = compute_energy(db_user.energy, db_user.energy_updated_at, now)
+    db_user.energy = energy + energy_reward
+    db_user.energy_updated_at = now
     await db.commit()
-    return {"xp_gained": meta["xp"], "season_xp": uss.season_xp}
+    return {"energy_gained": energy_reward, "energy": db_user.energy}
 
 
 @router.get("/pass")

@@ -7,12 +7,16 @@ import {
   Siren,
   Timer,
   Trophy,
+  Zap,
 } from "lucide-react";
 import { apiRequest } from "../api";
 import { fmtMoney } from "../constants";
 import { playCoin, playSubTabSwitch } from "../sound";
-import { PassResponse, QuestsResponse } from "../types";
+import { DashboardResponse, PassResponse, QuestsResponse } from "../types";
 import { TabIntroHint } from "../components/TabIntroHint";
+import { AnimatedNumber } from "../components/AnimatedNumber";
+import { emitFloatingReward } from "../components/FloatingRewards";
+import { hapticReward, hapticTap } from "../haptics";
 import {
   DragShiftGame,
   NightChaseGame,
@@ -21,6 +25,7 @@ import {
 } from "../components/ArcadeGames";
 
 interface Props {
+  dashboard: DashboardResponse | null;
   initialSubTab?: "games" | "quests" | "pass";
   subTabTick?: number;
   onRefreshDashboard: () => void;
@@ -30,6 +35,7 @@ interface Props {
 type ActiveGameKey = null | "drag" | "crash" | "chase" | "reaction";
 
 export function ActivitiesTab({
+  dashboard,
   initialSubTab = "games",
   subTabTick = 0,
   onRefreshDashboard,
@@ -64,9 +70,23 @@ export function ActivitiesTab({
 
   const claimQuest = async (code: string) => {
     try {
-      await apiRequest(`/quests/${code}/claim`, { method: "POST" });
+      const res = await apiRequest<{ xp_gained?: number; energy_gained?: number }>(
+        `/quests/${code}/claim`,
+        { method: "POST" }
+      );
       playCoin();
-      onToast("Награда получена");
+      if (res.xp_gained) {
+        hapticReward(true);
+        emitFloatingReward(`+${res.xp_gained} XP`, "xp");
+        onToast(`Награда получена: +${res.xp_gained} XP`);
+      } else if (res.energy_gained) {
+        hapticReward(false);
+        emitFloatingReward(`+${res.energy_gained} ⚡`, "energy");
+        onToast(`Награда получена: +${res.energy_gained} ⚡`);
+      } else {
+        hapticReward(false);
+        onToast("Награда получена");
+      }
       loadQuests();
       onRefreshDashboard();
     } catch (e) {
@@ -76,11 +96,19 @@ export function ActivitiesTab({
 
   const claimPass = async (level: number, track: "FREE" | "PREMIUM") => {
     try {
-      await apiRequest("/pass/claim", {
+      const res = await apiRequest<{ claimed?: string; amount?: number; car?: string }>("/pass/claim", {
         method: "POST",
         body: JSON.stringify({ level, track }),
       });
       playCoin();
+      hapticReward(res.claimed === "CONTAINER" || res.claimed === "SECRET_CAR");
+      if (res.claimed === "CASH" && res.amount) {
+        emitFloatingReward(`+${fmtMoney(res.amount)}`, "cash");
+      } else if (res.claimed === "ENERGY" && res.amount) {
+        emitFloatingReward(`+${res.amount} ⚡`, "energy");
+      } else if (res.car) {
+        emitFloatingReward(`🚗 ${res.car}`, "car");
+      }
       onToast(`Награда ${level} ур. (${track}) получена`);
       loadPass();
       onRefreshDashboard();
@@ -110,7 +138,7 @@ export function ActivitiesTab({
           <button
             key={key}
             onClick={() => {
-              if (subTab !== key) playSubTabSwitch();
+              if (subTab !== key) playSubTabSwitch(); hapticTap();
               setSubTab(key);
             }}
             className={`rounded-full py-2 text-xs font-bold transition ${
@@ -164,7 +192,7 @@ export function ActivitiesTab({
               <div className="grid grid-cols-2 gap-2.5">
               <button
                 onClick={() => {
-                  playSubTabSwitch();
+                  playSubTabSwitch(); hapticTap();
                   setActiveGame("drag");
                 }}
                 className="flex flex-col justify-between rounded-3xl border border-amber-500/35 bg-gradient-to-br from-amber-950/30 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-amber-400 active:scale-[0.98]"
@@ -188,7 +216,7 @@ export function ActivitiesTab({
 
               <button
                 onClick={() => {
-                  playSubTabSwitch();
+                  playSubTabSwitch(); hapticTap();
                   setActiveGame("crash");
                 }}
                 className="flex flex-col justify-between rounded-3xl border border-rose-500/35 bg-gradient-to-br from-rose-950/30 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-rose-400 active:scale-[0.98]"
@@ -212,7 +240,7 @@ export function ActivitiesTab({
 
               <button
                 onClick={() => {
-                  playSubTabSwitch();
+                  playSubTabSwitch(); hapticTap();
                   setActiveGame("chase");
                 }}
                 className="flex flex-col justify-between rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/25 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-emerald-400 active:scale-[0.98]"
@@ -236,7 +264,7 @@ export function ActivitiesTab({
 
               <button
                 onClick={() => {
-                  playSubTabSwitch();
+                  playSubTabSwitch(); hapticTap();
                   setActiveGame("reaction");
                 }}
                 className="flex flex-col justify-between rounded-3xl border border-white/10 bg-[#141417] p-3.5 text-left transition hover:border-amber-400/50 active:scale-[0.98]"
@@ -266,105 +294,149 @@ export function ActivitiesTab({
       )}
 
       {/* QUESTS */}
-      {subTab === "quests" && quests && (
-        <div className="space-y-4">
-          <TabIntroHint
-            storageKey="quests"
-            text="Выполняй ежедневные и еженедельные задания — за закрытие всех сразу дают бонусную энергию ⚡."
-          />
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-zinc-200">Ежедневные</h3>
-              <button
-                disabled={quests.daily_bonus_claimed}
-                onClick={() => claimQuest("daily_all_bonus")}
-                className="rounded-lg bg-amber-400/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 disabled:opacity-40"
-              >
-                {quests.daily_bonus_claimed ? "Бонус получен" : "Забрать +15 энергии"}
-              </button>
-            </div>
-            {quests.daily.map((q) => (
-              <div key={q.code} className="rounded-2xl border border-white/10 bg-[#141417] p-3">
-                <div className="flex items-start justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-white">{q.title}</div>
-                    {q.description && (
-                      <div className="mt-0.5 text-[11px] leading-snug text-zinc-400">
-                        {q.description}
-                      </div>
-                    )}
-                  </div>
-                  <span className="shrink-0 font-bold text-amber-300">+{q.xp} XP</span>
-                </div>
-                <div className="mt-2 flex items-center justify-between gap-3">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
-                    <div
-                      className="h-full bg-amber-400"
-                      style={{ width: `${Math.min(100, (q.progress / q.target) * 100)}%` }}
-                    />
-                  </div>
-                  <span className="text-[11px] text-zinc-400">
-                    {q.progress}/{q.target}
-                  </span>
-                  <button
-                    disabled={q.claimed || q.progress < q.target}
-                    onClick={() => claimQuest(q.code)}
-                    className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-black disabled:bg-zinc-800 disabled:text-zinc-500"
-                  >
-                    {q.claimed ? "Готово" : "Забрать"}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+      {subTab === "quests" && quests && (() => {
+        const allDailyDone =
+          quests.daily.length > 0 && quests.daily.every((q) => q.progress >= q.target);
+        const allWeeklyDone =
+          quests.weekly.length > 0 && quests.weekly.every((q) => q.progress >= q.target);
+        const dailyBonusXp = quests.daily_bonus_xp ?? 500;
+        const weeklyBonusXp = quests.weekly_bonus_xp ?? 1500;
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-zinc-200">Еженедельные</h3>
-              <button
-                disabled={quests.weekly_bonus_claimed}
-                onClick={() => claimQuest("weekly_all_bonus")}
-                className="rounded-lg bg-amber-400/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 disabled:opacity-40"
-              >
-                {quests.weekly_bonus_claimed ? "Бонус получен" : "Забрать +40 энергии"}
-              </button>
-            </div>
-            {quests.weekly.map((q) => (
-              <div key={q.code} className="rounded-2xl border border-white/10 bg-[#141417] p-3">
-                <div className="flex items-start justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-white">{q.title}</div>
-                    {q.description && (
-                      <div className="mt-0.5 text-[11px] leading-snug text-zinc-400">
-                        {q.description}
-                      </div>
-                    )}
-                  </div>
-                  <span className="shrink-0 font-bold text-amber-300">+{q.xp} XP</span>
-                </div>
-                <div className="mt-2 flex items-center justify-between gap-3">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
-                    <div
-                      className="h-full bg-amber-400"
-                      style={{ width: `${Math.min(100, (q.progress / q.target) * 100)}%` }}
-                    />
-                  </div>
-                  <span className="text-[11px] text-zinc-400">
-                    {q.progress}/{q.target}
-                  </span>
-                  <button
-                    disabled={q.claimed || q.progress < q.target}
-                    onClick={() => claimQuest(q.code)}
-                    className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-black disabled:bg-zinc-800 disabled:text-zinc-500"
-                  >
-                    {q.claimed ? "Готово" : "Забрать"}
-                  </button>
-                </div>
+        return (
+          <div className="space-y-4">
+            {dashboard && (
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#141417] px-3.5 py-2.5">
+                <span className="text-xs font-bold text-zinc-400">Твоя энергия</span>
+                <span className="flex items-center gap-1.5 text-sm font-extrabold text-white">
+                  <Zap className="h-4 w-4 fill-amber-400 text-amber-400" />
+                  <AnimatedNumber
+                    value={dashboard.energy}
+                    format={(n) => String(n)}
+                    className="text-amber-300"
+                    upClassName="text-emerald-400 scale-[1.12]"
+                    downClassName="text-rose-400 scale-[0.95]"
+                  />
+                </span>
               </div>
-            ))}
+            )}
+            <TabIntroHint
+              storageKey="quests"
+              text="За каждое задание дают энергию ⚡, а за выполнение всех ежедневных или еженедельных — бонусный XP для Season Pass."
+            />
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-zinc-200">Ежедневные</h3>
+                <button
+                  disabled={quests.daily_bonus_claimed || !allDailyDone}
+                  onClick={() => claimQuest("daily_all_bonus")}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    quests.daily_bonus_claimed
+                      ? "bg-emerald-950/60 text-emerald-400 opacity-70"
+                      : allDailyDone
+                      ? "bg-amber-400 font-extrabold text-black shadow"
+                      : "bg-amber-400/15 text-amber-300 opacity-55"
+                  }`}
+                >
+                  {quests.daily_bonus_claimed
+                    ? "Бонус получен ✓"
+                    : `За все: +${dailyBonusXp} XP`}
+                </button>
+              </div>
+              {quests.daily.map((q) => (
+                <div key={q.code} className="rounded-2xl border border-white/10 bg-[#141417] p-3">
+                  <div className="flex items-start justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white">{q.title}</div>
+                      {q.description && (
+                        <div className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                          {q.description}
+                        </div>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-bold text-amber-300">
+                      +{q.energy ?? 10} ⚡
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className="h-full bg-amber-400"
+                        style={{ width: `${Math.min(100, (q.progress / q.target) * 100)}%` }}
+                      />
+                    </div>
+                    <span className="text-[11px] text-zinc-400">
+                      {q.progress}/{q.target}
+                    </span>
+                    <button
+                      disabled={q.claimed || q.progress < q.target}
+                      onClick={() => claimQuest(q.code)}
+                      className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-black disabled:bg-zinc-800 disabled:text-zinc-500"
+                    >
+                      {q.claimed ? "Готово" : "Забрать"}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-zinc-200">Еженедельные</h3>
+                <button
+                  disabled={quests.weekly_bonus_claimed || !allWeeklyDone}
+                  onClick={() => claimQuest("weekly_all_bonus")}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    quests.weekly_bonus_claimed
+                      ? "bg-emerald-950/60 text-emerald-400 opacity-70"
+                      : allWeeklyDone
+                      ? "bg-amber-400 font-extrabold text-black shadow"
+                      : "bg-amber-400/15 text-amber-300 opacity-55"
+                  }`}
+                >
+                  {quests.weekly_bonus_claimed
+                    ? "Бонус получен ✓"
+                    : `За все: +${weeklyBonusXp} XP`}
+                </button>
+              </div>
+              {quests.weekly.map((q) => (
+                <div key={q.code} className="rounded-2xl border border-white/10 bg-[#141417] p-3">
+                  <div className="flex items-start justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white">{q.title}</div>
+                      {q.description && (
+                        <div className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                          {q.description}
+                        </div>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-bold text-amber-300">
+                      +{q.energy ?? 12} ⚡
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className="h-full bg-amber-400"
+                        style={{ width: `${Math.min(100, (q.progress / q.target) * 100)}%` }}
+                      />
+                    </div>
+                    <span className="text-[11px] text-zinc-400">
+                      {q.progress}/{q.target}
+                    </span>
+                    <button
+                      disabled={q.claimed || q.progress < q.target}
+                      onClick={() => claimQuest(q.code)}
+                      className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-black disabled:bg-zinc-800 disabled:text-zinc-500"
+                    >
+                      {q.claimed ? "Готово" : "Забрать"}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* SEASON PASS */}
       {subTab === "pass" && passData && (

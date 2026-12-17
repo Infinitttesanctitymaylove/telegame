@@ -40,6 +40,9 @@ import { NotificationsModal } from "../components/NotificationsModal";
 import { WheelModal } from "../components/WheelModal";
 import { StarsShopModal } from "../components/StarsShopModal";
 import { LanguageMenuButton } from "../components/LanguageMenuButton";
+import { AnimatedNumber } from "../components/AnimatedNumber";
+import { emitFloatingReward } from "../components/FloatingRewards";
+import { hapticImpact, hapticReward, hapticTap } from "../haptics";
 import {
   WeeklyCalendarModal,
   WeeklyCalendarStatus,
@@ -128,6 +131,7 @@ export function HomeTab({
   const { t } = useI18n();
   const [openingKey, setOpeningKey] = useState<string | null>(null);
   const [openedFrom, setOpenedFrom] = useState<CarRarity>("Common");
+  const [openedPaymentMethod, setOpenedPaymentMethod] = useState<"CASH" | "ENERGY" | null>(null);
   const [dropResult, setDropResult] = useState<OpenContainerResponse | null>(null);
   const [showNotif, setShowNotif] = useState(false);
   const [showWheel, setShowWheel] = useState(false);
@@ -218,9 +222,11 @@ export function HomeTab({
   };
 
   const openContainer = async (rarity: CarRarity, paymentMethod: "CASH" | "ENERGY") => {
+    hapticImpact("light");
     const key = `${rarity}_${paymentMethod}`;
     setOpeningKey(key);
     setOpenedFrom(rarity);
+    setOpenedPaymentMethod(paymentMethod);
     try {
       const res = await apiRequest<OpenContainerResponse>("/containers/open", {
         method: "POST",
@@ -243,6 +249,8 @@ export function HomeTab({
         { method: "POST" }
       );
       playCoin();
+      hapticReward(false);
+      emitFloatingReward(`+${fmtMoney(res.sold_for)}`, "cash");
       onToast(t("home.sold_npc", { amount: fmtMoney(res.sold_for) }));
       setDropResult(null);
       onRefresh();
@@ -253,6 +261,7 @@ export function HomeTab({
 
   const handleOnboardingGo = (stepCode: string) => {
     playSubTabSwitch();
+            hapticTap();
     if (stepCode === "open_container") {
       containersRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     } else if (stepCode === "visit_garage") {
@@ -278,14 +287,26 @@ export function HomeTab({
 
       if (res.dropped_car) {
         playWheelWin(true);
+        hapticReward(true);
+        emitFloatingReward(`🚗 ${res.dropped_car.brand} ${res.dropped_car.model}`, "car");
+        if (res.energy > 0) {
+          window.setTimeout(() => emitFloatingReward(`+${res.energy} ⚡`, "energy"), 180);
+        }
         onToast(
           `Путь новичка пройден! ${res.dropped_car.brand} ${res.dropped_car.model} (${res.dropped_car.rarity}) + ${res.energy} ⚡!`
         );
       } else {
         playCoin();
+        hapticReward(false);
         const parts: string[] = [];
-        if (res.cash > 0) parts.push(`+${fmtMoney(res.cash)}`);
-        if (res.energy > 0) parts.push(`+${res.energy} ⚡`);
+        if (res.cash > 0) {
+          parts.push(`+${fmtMoney(res.cash)}`);
+          emitFloatingReward(`+${fmtMoney(res.cash)}`, "cash");
+        }
+        if (res.energy > 0) {
+          parts.push(`+${res.energy} ⚡`);
+          emitFloatingReward(`+${res.energy} ⚡`, "energy");
+        }
         onToast(`Награда получена: ${parts.join(" и ")}!`);
       }
       loadOnboarding();
@@ -321,6 +342,7 @@ export function HomeTab({
         <button
           onClick={() => {
             playSubTabSwitch();
+            hapticTap();
             onOpenSelfProfile();
           }}
           className="flex min-w-0 items-center gap-2.5 text-left active:scale-[0.98]"
@@ -360,6 +382,7 @@ export function HomeTab({
           <button
             onClick={() => {
               playSubTabSwitch();
+            hapticTap();
               setShowNotif(true);
             }}
             title="Уведомления"
@@ -392,13 +415,19 @@ export function HomeTab({
         <button
           onClick={() => {
             playSubTabSwitch();
+            hapticTap();
             setShowStarsShop(true);
           }}
           className="flex min-w-0 items-center gap-2 rounded-full border border-white/10 bg-[#141417] px-3 py-2 text-left transition hover:border-amber-400/50 active:scale-[0.98]"
         >
           <span className="flex shrink-0 items-center gap-1 text-xs font-extrabold text-white">
             <Zap className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-            <span>{dashboard.energy}</span>
+            <AnimatedNumber
+              value={dashboard.energy}
+              format={(n) => String(n)}
+              upClassName="text-amber-300 scale-[1.12]"
+              downClassName="text-rose-400 scale-[0.95]"
+            />
           </span>
           <span className="truncate text-[10px] font-medium text-zinc-400">
             {t("home.energy_hint")
@@ -408,7 +437,13 @@ export function HomeTab({
         </button>
 
         <div className="flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-[#141417] px-3.5 py-2 text-xs font-extrabold text-white">
-          <span className="text-amber-400">{fmtCompactBalance(dashboard.balance)}</span>
+          <AnimatedNumber
+            value={dashboard.balance}
+            format={fmtCompactBalance}
+            className="text-amber-400"
+            upClassName="text-emerald-400 scale-[1.1]"
+            downClassName="text-rose-400 scale-[0.95]"
+          />
         </div>
       </div>
 
@@ -418,6 +453,7 @@ export function HomeTab({
           <button
             onClick={() => {
               playSubTabSwitch();
+            hapticTap();
               setOnboardingOpen((v) => !v);
             }}
             className="flex w-full items-center justify-between gap-2 text-left"
@@ -583,6 +619,7 @@ export function HomeTab({
       <button
         onClick={() => {
           playSubTabSwitch();
+            hapticTap();
           onOpenChat();
         }}
         className="w-full rounded-2xl border border-amber-400/60 bg-gradient-to-b from-amber-500/10 via-[#141417] to-[#111114] p-3.5 text-left shadow-[0_0_24px_rgba(245,183,39,0.12)] transition hover:border-amber-400 active:scale-[0.99]"
@@ -626,6 +663,7 @@ export function HomeTab({
       <button
         onClick={() => {
           playSubTabSwitch();
+            hapticTap();
           setShowCalendar(true);
         }}
         className="relative flex w-full items-center justify-between rounded-2xl border border-amber-500/35 bg-gradient-to-r from-amber-950/30 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-amber-400/70 active:scale-[0.99]"
@@ -663,6 +701,7 @@ export function HomeTab({
       <button
         onClick={() => {
           playSubTabSwitch();
+            hapticTap();
           setShowWheel(true);
         }}
         className="relative flex w-full items-center justify-between rounded-2xl border border-amber-500/35 bg-gradient-to-r from-amber-950/35 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-amber-400/70 active:scale-[0.99]"
@@ -686,11 +725,8 @@ export function HomeTab({
             <div className="mt-0.5 text-[11px] text-zinc-400">
               {wheelStatus
                 ? wheelStatus.spins_left > 0
-                  ? t("home.wheel_spins_left", {
-                      left: wheelStatus.spins_left,
-                      limit: wheelStatus.daily_limit,
-                    })
-                  : t("home.wheel_spins_empty")
+                  ? `Попыток: ${wheelStatus.spins_left}/${wheelStatus.daily_limit} · сброс каждые 12 ч`
+                  : "Попытки закончились · обновление каждые 12 ч"
                 : t("home.wheel_default")}
             </div>
           </div>
@@ -710,6 +746,7 @@ export function HomeTab({
       <button
         onClick={() => {
           playSubTabSwitch();
+            hapticTap();
           onGoQuests();
         }}
         className="relative w-full rounded-2xl border border-white/10 bg-[#141417] p-3.5 text-left transition hover:border-amber-400/50 active:scale-[0.99]"
@@ -767,6 +804,7 @@ export function HomeTab({
         <button
           onClick={() => {
             playSubTabSwitch();
+            hapticTap();
             setShowStarsShop(true);
           }}
           className="flex w-full items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-black/55 p-3 text-left transition hover:border-amber-400 active:scale-[0.99]"
@@ -793,6 +831,7 @@ export function HomeTab({
         <button
           onClick={() => {
             playSubTabSwitch();
+            hapticTap();
             onGoPass();
           }}
           className="w-full rounded-2xl border border-amber-400/25 bg-black/45 p-3 text-left transition hover:border-amber-400/70 active:scale-[0.99]"
@@ -834,14 +873,39 @@ export function HomeTab({
       </div>
 
       <AnimatePresence>
-        {dropResult && (
-          <ContainerOpenModal
-            containerRarity={openedFrom}
-            result={dropResult}
-            onSellNpc={sellDroppedNpc}
-            onClose={() => setDropResult(null)}
-          />
-        )}
+        {dropResult && (() => {
+          const activeCfg = CONTAINERS.find((c) => c.rarity === openedFrom);
+          const canAgain = Boolean(
+            activeCfg &&
+              openedPaymentMethod &&
+              (openedPaymentMethod === "CASH"
+                ? dashboard.balance >= activeCfg.price
+                : dashboard.energy >= activeCfg.energyPrice)
+          );
+          const againLabel =
+            activeCfg && openedPaymentMethod
+              ? openedPaymentMethod === "CASH"
+                ? `Открыть ещё · ${fmtMoney(activeCfg.price)}`
+                : `Открыть ещё · ${activeCfg.energyPrice} ⚡`
+              : undefined;
+
+          return (
+            <ContainerOpenModal
+              containerRarity={openedFrom}
+              result={dropResult}
+              onSellNpc={sellDroppedNpc}
+              onClose={() => setDropResult(null)}
+              onOpenAgain={
+                openedPaymentMethod
+                  ? () => openContainer(openedFrom, openedPaymentMethod)
+                  : undefined
+              }
+              openAgainLabel={againLabel}
+              openAgainDisabled={!canAgain}
+              openingAgain={openingKey !== null}
+            />
+          );
+        })()}
       </AnimatePresence>
 
       {showCalendar && (
@@ -862,6 +926,7 @@ export function HomeTab({
           onPurchased={onRefresh}
           onContainerOpened={(rarity, res) => {
             setOpenedFrom(rarity);
+            setOpenedPaymentMethod(null);
             setDropResult(res);
           }}
           onToast={onToast}

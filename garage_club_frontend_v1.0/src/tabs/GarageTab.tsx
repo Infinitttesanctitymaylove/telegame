@@ -13,6 +13,7 @@ import {
   Handshake,
   ArrowDown,
   Coins,
+  Wallet,
 } from "lucide-react";
 import { apiRequest } from "../api";
 import { BODY_TYPES, CRAFT_RECIPES, fmtMoney, RARITIES, RARITY_STYLE } from "../constants";
@@ -38,6 +39,9 @@ import {
 } from "../components/CarStatsBadges";
 import { MarketTab } from "./MarketTab";
 import { TabIntroHint } from "../components/TabIntroHint";
+import { AnimatedNumber } from "../components/AnimatedNumber";
+import { emitFloatingReward } from "../components/FloatingRewards";
+import { hapticReward, hapticTap } from "../haptics";
 
 interface Props {
   dashboard: DashboardResponse | null;
@@ -52,6 +56,12 @@ function fmtExactMoney(val: number): string {
   if (val < 100) {
     return "$" + val.toFixed(2);
   }
+  return fmtMoney(val);
+}
+
+function fmtCompactBalance(val: number): string {
+  if (val >= 1_000_000_000) return `$${(val / 1_000_000_000).toFixed(1)}B`;
+  if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(1)}M`;
   return fmtMoney(val);
 }
 
@@ -116,6 +126,8 @@ export function GarageTab({
         method: "POST",
       });
       playCoin();
+      hapticReward(false);
+      emitFloatingReward(`+${fmtMoney(res.claimed_amount)}`, "cash");
       onToast(t("home.passive_claimed", { amount: fmtMoney(res.claimed_amount) }));
       onRefreshDashboard();
     } catch (e) {
@@ -124,7 +136,7 @@ export function GarageTab({
   };
 
   const scrollToMarket = () => {
-    playSubTabSwitch();
+    playSubTabSwitch(); hapticTap();
     marketRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -208,7 +220,7 @@ export function GarageTab({
   }, [cars]);
 
   const toggleCraftCar = (id: string) => {
-    playSubTabSwitch();
+    playSubTabSwitch(); hapticTap();
     setCraftSelectedIds((prev) => {
       if (prev.includes(id)) return prev.filter((x) => x !== id);
       if (prev.length >= activeRecipe.required) return prev;
@@ -217,7 +229,7 @@ export function GarageTab({
   };
 
   const autoPickCraft = () => {
-    playSubTabSwitch();
+    playSubTabSwitch(); hapticTap();
     const ids = craftableCars.slice(0, activeRecipe.required).map((c) => c.id);
     setCraftSelectedIds(ids);
   };
@@ -254,6 +266,8 @@ export function GarageTab({
         { method: "POST" }
       );
       playCoin();
+      hapticReward(false);
+      emitFloatingReward(`+${fmtMoney(res.sold_for)}`, "cash");
       onToast(t("home.sold_npc", { amount: fmtMoney(res.sold_for) }));
       setCraftResult(null);
       loadGarage();
@@ -272,6 +286,11 @@ export function GarageTab({
         body: JSON.stringify({ slot_index: slotIndex, car_id: carId }),
       });
       playCoin();
+      hapticReward(true);
+      emitFloatingReward(`+${fmtMoney(res.sold_for)}`, "cash");
+      if (res.xp_bonus > 0) {
+        window.setTimeout(() => emitFloatingReward(`+${res.xp_bonus} XP`, "xp"), 180);
+      }
       if (res.xp_bonus > 0) {
         onToast(
           t("vasya.sold_toast_xp", { amount: fmtMoney(res.sold_for), xp: res.xp_bonus })
@@ -290,7 +309,7 @@ export function GarageTab({
   };
 
   const openCar = async (carId: string) => {
-    playSubTabSwitch();
+    playSubTabSwitch(); hapticTap();
     try {
       const detail = await apiRequest<UserCarDetailOut>(`/garage/${carId}`);
       setSelected(detail);
@@ -307,6 +326,8 @@ export function GarageTab({
         method: "POST",
       });
       playCoin();
+      hapticReward(false);
+      emitFloatingReward(`+${fmtMoney(res.sold_for)}`, "cash");
       onToast(t("home.sold_npc", { amount: fmtMoney(res.sold_for) }));
       setSelected(null);
       loadGarage();
@@ -322,7 +343,7 @@ export function GarageTab({
         method: "PATCH",
         body: JSON.stringify({ is_showcased: !car.is_showcased }),
       });
-      playSubTabSwitch();
+      playSubTabSwitch(); hapticTap();
       setSelected({ ...car, is_showcased: updated.is_showcased });
       loadGarage();
     } catch (e) {
@@ -379,17 +400,31 @@ export function GarageTab({
 
   return (
     <div className="space-y-3">
-      {/* Header with quick jump to Market */}
-      <div className="flex items-center justify-between">
+      {/* Header with current balance and quick jump to Market */}
+      <div className="flex items-center justify-between gap-2">
         <h2 className="text-lg font-extrabold text-white">Гараж</h2>
-        <button
-          onClick={scrollToMarket}
-          className="flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-400/20"
-        >
-          <Store className="h-3.5 w-3.5" />
-          Рынок
-          <ArrowDown className="h-3 w-3" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {dashboard && (
+            <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#141417] px-3 py-1.5 text-xs font-extrabold text-white">
+              <Wallet className="h-3.5 w-3.5 text-amber-400" />
+              <AnimatedNumber
+                value={dashboard.balance}
+                format={fmtCompactBalance}
+                className="text-amber-400"
+                upClassName="text-emerald-400 scale-[1.08]"
+                downClassName="text-rose-400 scale-[0.95]"
+              />
+            </div>
+          )}
+          <button
+            onClick={scrollToMarket}
+            className="flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-400/20"
+          >
+            <Store className="h-3.5 w-3.5" />
+            Рынок
+            <ArrowDown className="h-3 w-3" />
+          </button>
+        </div>
       </div>
 
       <TabIntroHint
@@ -439,7 +474,7 @@ export function GarageTab({
       <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900 p-1">
         <button
           onClick={() => {
-            if (mode !== "collection") playSubTabSwitch();
+            if (mode !== "collection") playSubTabSwitch(); hapticTap();
             setMode("collection");
           }}
           className={`rounded-xl py-2 text-xs font-semibold transition ${
@@ -452,7 +487,7 @@ export function GarageTab({
         </button>
         <button
           onClick={() => {
-            if (mode !== "craft") playSubTabSwitch();
+            if (mode !== "craft") playSubTabSwitch(); hapticTap();
             setMode("craft");
           }}
           className={`flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold transition ${
@@ -466,7 +501,7 @@ export function GarageTab({
         </button>
         <button
           onClick={() => {
-            if (mode !== "vasya") playSubTabSwitch();
+            if (mode !== "vasya") playSubTabSwitch(); hapticTap();
             setMode("vasya");
           }}
           className={`relative flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold transition ${
@@ -595,7 +630,7 @@ export function GarageTab({
                   <button
                     key={r.from}
                     onClick={() => {
-                      playSubTabSwitch();
+                      playSubTabSwitch(); hapticTap();
                       setCraftSource(r.from);
                     }}
                     className={`rounded-xl border px-2 py-1.5 text-left transition ${

@@ -7,6 +7,7 @@ import {
   Package,
   Send,
   Swords,
+  Ticket,
   Trophy,
   Users,
   X,
@@ -15,6 +16,8 @@ import {
 import { apiRequest } from "../api";
 import { ClanPanel } from "../components/ClanPanel";
 import { TabIntroHint } from "../components/TabIntroHint";
+import { emitFloatingReward } from "../components/FloatingRewards";
+import { hapticError, hapticReward, hapticTap } from "../haptics";
 import { fmtMoney, RARITY_STYLE } from "../constants";
 import { playCoin, playSubTabSwitch } from "../sound";
 import { CarRarity } from "../types";
@@ -91,6 +94,10 @@ export function FriendsTab({
   const [duelTarget, setDuelTarget] = useState<ReferralFriendItem | null>(null);
   const [duelBet, setDuelBet] = useState("5000");
   const [sendingDuel, setSendingDuel] = useState(false);
+
+  // Promo code state
+  const [promoCode, setPromoCode] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
 
   const loadReferrals = useCallback(() => {
     apiRequest<ReferralsResponse>("/referrals/me")
@@ -229,7 +236,7 @@ export function FriendsTab({
         method: "POST",
         body: JSON.stringify({ bet_amount: bet, target_id: duelTarget.user_id }),
       });
-      playSubTabSwitch();
+      playSubTabSwitch(); hapticTap();
       onToast(`Вызов на дуэль отправлен ${duelTarget.display_name} (${fmtMoney(bet)})!`);
       setDuelTarget(null);
       onDuelCreated();
@@ -237,6 +244,71 @@ export function FriendsTab({
       onToast((e as Error).message);
     } finally {
       setSendingDuel(false);
+    }
+  };
+
+  const redeemPromo = async () => {
+    const code = promoCode.trim();
+    if (!code || promoBusy) return;
+    setPromoBusy(true);
+    try {
+      const res = await apiRequest<{
+        cash?: number;
+        energy?: number;
+        xp?: number;
+        dropped_car?: { brand: string; model: string; rarity: string } | null;
+        car?: string | null;
+        message?: string;
+      }>("/promo/redeem", {
+        method: "POST",
+        body: JSON.stringify({ code }),
+      });
+      playCoin();
+      const isRare = Boolean(res.dropped_car || res.car);
+      hapticReward(isRare);
+
+      const parts: string[] = [];
+      let delay = 0;
+      if (res.cash && res.cash > 0) {
+        parts.push(`+${fmtMoney(res.cash)}`);
+        emitFloatingReward(`+${fmtMoney(res.cash)}`, "cash");
+        delay += 160;
+      }
+      if (res.energy && res.energy > 0) {
+        parts.push(`+${res.energy} ⚡`);
+        const d = delay;
+        window.setTimeout(() => emitFloatingReward(`+${res.energy} ⚡`, "energy"), d);
+        delay += 160;
+      }
+      if (res.xp && res.xp > 0) {
+        parts.push(`+${res.xp} XP`);
+        const d = delay;
+        window.setTimeout(() => emitFloatingReward(`+${res.xp} XP`, "xp"), d);
+        delay += 160;
+      }
+      if (res.dropped_car) {
+        const carName = `${res.dropped_car.brand} ${res.dropped_car.model}`;
+        parts.push(carName);
+        const d = delay;
+        window.setTimeout(() => emitFloatingReward(`🚗 ${carName}`, "car"), d);
+      } else if (res.car) {
+        parts.push(res.car);
+        const d = delay;
+        window.setTimeout(() => emitFloatingReward(`🚗 ${res.car}`, "car"), d);
+      }
+
+      setPromoCode("");
+      onToast(
+        parts.length > 0
+          ? `Промокод активирован: ${parts.join(" · ")}!`
+          : res.message || "Промокод активирован!"
+      );
+      onRefreshDashboard();
+    } catch (e) {
+      hapticError();
+      onToast((e as Error).message);
+    } finally {
+      setPromoBusy(false);
     }
   };
 
@@ -255,7 +327,7 @@ export function FriendsTab({
       <div className="grid grid-cols-2 gap-1 rounded-full border border-white/10 bg-[#141417] p-1">
         <button
           onClick={() => {
-            if (subTab !== "friends") playSubTabSwitch();
+            if (subTab !== "friends") playSubTabSwitch(); hapticTap();
             setSubTab("friends");
           }}
           className={`relative rounded-full py-2 text-xs font-bold transition ${
@@ -272,7 +344,7 @@ export function FriendsTab({
 
         <button
           onClick={() => {
-            if (subTab !== "clan") playSubTabSwitch();
+            if (subTab !== "clan") playSubTabSwitch(); hapticTap();
             setSubTab("clan");
           }}
           className={`relative rounded-full py-2 text-xs font-bold transition ${
@@ -558,7 +630,7 @@ export function FriendsTab({
 
                       <button
                         onClick={() => {
-                          playSubTabSwitch();
+                          playSubTabSwitch(); hapticTap();
                           setDuelTarget(f);
                           setDuelBet("5000");
                         }}
@@ -604,6 +676,37 @@ export function FriendsTab({
                 ))}
               </div>
             )}
+          </div>
+
+          {/* PROMO CODE BLOCK */}
+          <div className="rounded-3xl border border-amber-500/25 bg-gradient-to-b from-amber-950/15 via-[#141417] to-[#141417] p-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-white">
+              <Ticket className="h-4 w-4 text-amber-400" />
+              Промокод
+            </div>
+            <p className="mt-1 text-[11px] text-zinc-400">
+              Есть промокод? Введи его ниже, чтобы получить бонус на аккаунт.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <input
+                type="text"
+                value={promoCode}
+                onChange={(e) => setPromoCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") redeemPromo();
+                }}
+                placeholder="Введи промокод"
+                className="min-w-0 flex-1 rounded-2xl border border-white/10 bg-[#09090b] px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wide text-white placeholder:normal-case placeholder:tracking-normal placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={promoBusy || !promoCode.trim()}
+                onClick={redeemPromo}
+                className="shrink-0 rounded-2xl bg-amber-400 px-4 py-2.5 text-xs font-extrabold text-black transition hover:bg-amber-300 active:scale-[0.98] disabled:bg-zinc-800 disabled:text-zinc-500"
+              >
+                {promoBusy ? "..." : "Активировать"}
+              </button>
+            </div>
           </div>
         </div>
       )}

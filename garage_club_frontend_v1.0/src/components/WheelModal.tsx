@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Gift, Sparkles, X } from "lucide-react";
 import { apiRequest } from "../api";
 import { fmtMoney } from "../constants";
-import { playCoin, playSubTabSwitch, playWheelWin } from "../sound";
+import { playCoin, playSubTabSwitch, playWheelTick, playWheelWin } from "../sound";
+import { emitFloatingReward } from "./FloatingRewards";
+import { hapticImpact, hapticReward, hapticTick } from "../haptics";
 import { CarModelOut, WheelSector, WheelStatusResponse } from "../types";
 
 interface Props {
@@ -91,6 +93,13 @@ export function WheelModal({ initialStatus, onClose, onSpun, onToast }: Props) {
   const [lastWonLabel, setLastWonLabel] = useState<string | null>(null);
   const [droppedCar, setDroppedCar] = useState<CarModelOut | null>(null);
   const [countdown, setCountdown] = useState(() => formatCountdown(initialStatus?.next_reset_at));
+  const spinTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      spinTimersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
 
   useEffect(() => {
     apiRequest<WheelStatusResponse>("/wheel")
@@ -132,6 +141,7 @@ export function WheelModal({ initialStatus, onClose, onSpun, onToast }: Props) {
         is_newbie_week: boolean;
         newbie_days_left: number;
         new_balance: number;
+        next_reset_at?: string;
       }>("/wheel/spin", { method: "POST" });
 
       const jitter = (Math.random() - 0.5) * (sliceDeg * 0.4);
@@ -142,11 +152,37 @@ export function WheelModal({ initialStatus, onClose, onSpun, onToast }: Props) {
       if (delta < 0) delta += 360;
       const nextRotation = rotation + 360 * 6 + delta;
       setRotation(nextRotation);
+      hapticImpact("light");
 
-      window.setTimeout(() => {
+      // Schedule decelerating audio + haptic ticks matching the 4.2s wheel ease-out
+      spinTimersRef.current.forEach((id) => window.clearTimeout(id));
+      spinTimersRef.current = [];
+      const tickMs = [
+        90, 170, 260, 360, 470, 590, 720, 860, 1020, 1200,
+        1400, 1630, 1890, 2190, 2540, 2940, 3400, 3920,
+      ];
+      tickMs.forEach((ms) => {
+        const tid = window.setTimeout(() => {
+          playWheelTick();
+          hapticTick();
+        }, ms);
+        spinTimersRef.current.push(tid);
+      });
+
+      const endTid = window.setTimeout(() => {
         const isRareDrop = res.sector.type === "CONTAINER" || Boolean(res.dropped_car);
         playWheelWin(isRareDrop);
+        hapticReward(isRareDrop);
         if (!isRareDrop) playCoin();
+        if (res.dropped_car) {
+          emitFloatingReward(`🚗 ${res.dropped_car.brand} ${res.dropped_car.model}`, "car");
+        } else if (res.sector.type === "CASH") {
+          emitFloatingReward(`+${res.sector.label}`, "cash");
+        } else if (res.sector.type === "ENERGY") {
+          emitFloatingReward(res.sector.label, "energy");
+        } else if (res.sector.type === "XP") {
+          emitFloatingReward(res.sector.label, "xp");
+        }
 
         setLastWonLabel(res.sector.label);
         setDroppedCar(res.dropped_car);
@@ -158,6 +194,7 @@ export function WheelModal({ initialStatus, onClose, onSpun, onToast }: Props) {
           daily_limit: res.daily_limit,
           is_newbie_week: res.is_newbie_week,
           newbie_days_left: res.newbie_days_left,
+          next_reset_at: res.next_reset_at ?? status.next_reset_at,
         };
         setStatus(updated);
         onSpun(updated);
@@ -170,6 +207,7 @@ export function WheelModal({ initialStatus, onClose, onSpun, onToast }: Props) {
           onToast(`Выигрыш: ${res.sector.label}!`);
         }
       }, 4300);
+      spinTimersRef.current.push(endTid);
     } catch (e) {
       setSpinning(false);
       onToast((e as Error).message);
@@ -196,13 +234,15 @@ export function WheelModal({ initialStatus, onClose, onSpun, onToast }: Props) {
             <p className="mt-1 text-xs text-zinc-400">
               {status ? (
                 <>
-                  Осталось попыток сегодня:{" "}
+                  Попыток:{" "}
                   <b className="text-white">
                     {status.spins_left}/{status.daily_limit}
                   </b>
                   {status.spins_left === 0 && countdown ? (
-                    <span className="ml-1.5 text-amber-300">· ещё {countdown}</span>
-                  ) : null}
+                    <span className="ml-1.5 text-amber-300">· сброс через {countdown}</span>
+                  ) : (
+                    <span className="ml-1.5 text-zinc-500">· сброс каждые 12 ч</span>
+                  )}
                 </>
               ) : (
                 "Загрузка..."
@@ -417,7 +457,9 @@ export function WheelModal({ initialStatus, onClose, onSpun, onToast }: Props) {
             ? "Крутим..."
             : status && status.spins_left > 0
             ? `Крутить (${status.spins_left} ост.)`
-            : "Попытки на сегодня закончились"}
+            : countdown
+            ? `Обновление через ${countdown}`
+            : "Попытки закончились (сброс каждые 12 ч)"}
         </button>
       </div>
     </div>

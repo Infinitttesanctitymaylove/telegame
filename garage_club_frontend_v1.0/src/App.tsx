@@ -4,6 +4,8 @@ import { apiRequest, formatError, initTelegramAuth } from "./api";
 import { fmtMoney } from "./constants";
 import { I18nProvider } from "./i18n";
 import { BottomNav } from "./components/BottomNav";
+import { FloatingRewardsOverlay } from "./components/FloatingRewards";
+import { hapticTap } from "./haptics";
 import { PublicProfileModal } from "./components/PublicProfileModal";
 import { DirectTradeModal } from "./components/DirectTradeModal";
 import { SeasonPassPromoModal } from "./components/SeasonPassPromoModal";
@@ -151,6 +153,7 @@ function AppContent() {
         )}
         {tab === "activities" && (
           <ActivitiesTab
+            dashboard={dashboard}
             initialSubTab={activitiesSubTab}
             subTabTick={activitiesSubTabTick}
             onRefreshDashboard={refreshDashboard}
@@ -260,7 +263,16 @@ function AppContent() {
         </div>
       )}
 
-      <BottomNav active={tab} onChange={setTab} badges={navBadges} />
+      <FloatingRewardsOverlay />
+
+      <BottomNav
+        active={tab}
+        onChange={(next) => {
+          if (next !== tab) hapticTap();
+          setTab(next);
+        }}
+        badges={navBadges}
+      />
     </div>
   );
 }

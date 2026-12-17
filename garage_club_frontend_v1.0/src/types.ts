@@ -264,6 +264,7 @@ export interface QuestItem {
   progress: number;
   target: number;
   xp: number;
+  energy?: number;
   claimed: boolean;
 }
 
@@ -272,6 +273,8 @@ export interface QuestsResponse {
   weekly: QuestItem[];
   daily_bonus_claimed: boolean;
   weekly_bonus_claimed: boolean;
+  daily_bonus_xp?: number;
+  weekly_bonus_xp?: number;
 }
 
 export interface PassRewardItem {

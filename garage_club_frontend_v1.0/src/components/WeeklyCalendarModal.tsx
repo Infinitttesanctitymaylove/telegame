@@ -4,6 +4,8 @@ import { apiRequest } from "../api";
 import { fmtMoney, RARITY_STYLE } from "../constants";
 import { playCoin, playSubTabSwitch, playWheelWin } from "../sound";
 import { CarModelOut, CarRarity } from "../types";
+import { emitFloatingReward } from "./FloatingRewards";
+import { hapticReward, hapticTap } from "../haptics";
 
 export interface WeeklyCalendarDay {
   day: number;
@@ -82,15 +84,27 @@ export function WeeklyCalendarModal({ initialStatus, onClose, onClaimed, onToast
 
       if (res.dropped_car) {
         playWheelWin(true);
+        hapticReward(true);
+        emitFloatingReward(`🚗 ${res.dropped_car.brand} ${res.dropped_car.model}`, "car");
+        if (res.energy > 0) {
+          window.setTimeout(() => emitFloatingReward(`+${res.energy} ⚡`, "energy"), 180);
+        }
         setDroppedCar(res.dropped_car);
         onToast(
           `День ${res.day}: ${res.dropped_car.brand} ${res.dropped_car.model} (${res.dropped_car.rarity}) + ${res.energy} ⚡!`
         );
       } else {
         playCoin();
+        hapticReward(false);
         const parts: string[] = [];
-        if (res.cash > 0) parts.push(`+${fmtMoney(res.cash)}`);
-        if (res.energy > 0) parts.push(`+${res.energy} ⚡`);
+        if (res.cash > 0) {
+          parts.push(`+${fmtMoney(res.cash)}`);
+          emitFloatingReward(`+${fmtMoney(res.cash)}`, "cash");
+        }
+        if (res.energy > 0) {
+          parts.push(`+${res.energy} ⚡`);
+          window.setTimeout(() => emitFloatingReward(`+${res.energy} ⚡`, "energy"), 160);
+        }
         onToast(`День ${res.day} получен: ${parts.join(" и ")}!`);
       }
     } catch (e) {
@@ -124,7 +138,7 @@ export function WeeklyCalendarModal({ initialStatus, onClose, onClaimed, onToast
           </div>
           <button
             onClick={() => {
-              playSubTabSwitch();
+              playSubTabSwitch(); hapticTap();
               onClose();
             }}
             className="rounded-xl border border-white/10 bg-[#1c1c22] p-1.5 text-zinc-400 transition hover:text-white"
