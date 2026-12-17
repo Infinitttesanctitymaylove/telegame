@@ -59,3 +59,15 @@ class ReferralMythicClaim(Base):
     referred_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     day_key: Mapped[str] = mapped_column(String(10), nullable=False)
     claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReferralLadderClaim(Base):
+    __tablename__ = "referral_ladder_claims"
+    __table_args__ = (
+        UniqueConstraint("user_id", "tier", name="uq_ref_ladder_user_tier"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    tier: Mapped[int] = mapped_column(Integer, nullable=False)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

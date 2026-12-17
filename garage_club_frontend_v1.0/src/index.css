@@ -6,9 +6,44 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html,
 body {
+  background-color: #09090b;
+  color: #f4f4f5;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   overscroll-behavior: none;
+}
+
+/* Deep black & graphite theme override across all modals and tabs */
+.bg-slate-950 {
+  background-color: #09090b !important;
+}
+.bg-slate-950\/95,
+.bg-slate-950\/90,
+.bg-slate-950\/80,
+.bg-slate-950\/70 {
+  background-color: rgba(9, 9, 11, 0.92) !important;
+}
+.bg-slate-900 {
+  background-color: #141417 !important;
+}
+.bg-slate-900\/95,
+.bg-slate-900\/90 {
+  background-color: rgba(20, 20, 23, 0.95) !important;
+}
+.bg-slate-900\/70,
+.bg-slate-900\/60,
+.bg-slate-900\/50 {
+  background-color: rgba(20, 20, 23, 0.72) !important;
+}
+.bg-slate-800 {
+  background-color: #1f1f24 !important;
+}
+.border-slate-800 {
+  border-color: #26262c !important;
+}
+.border-slate-700 {
+  border-color: #32323a !important;
 }
 
 .no-scrollbar::-webkit-scrollbar {

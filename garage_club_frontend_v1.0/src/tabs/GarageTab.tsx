@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import {
   Star,
@@ -11,6 +11,8 @@ import {
   ArrowRight,
   Clock,
   Handshake,
+  ArrowDown,
+  Coins,
 } from "lucide-react";
 import { apiRequest } from "../api";
 import { BODY_TYPES, CRAFT_RECIPES, fmtMoney, RARITIES, RARITY_STYLE } from "../constants";
@@ -19,6 +21,7 @@ import { playCoin, playSubTabSwitch } from "../sound";
 import {
   BodyType,
   CarRarity,
+  DashboardResponse,
   OpenContainerResponse,
   UserCarDetailOut,
   UserCarOut,
@@ -33,10 +36,22 @@ import {
   effectiveNpcPrice,
   formatDocsLabel,
 } from "../components/CarStatsBadges";
+import { MarketTab } from "./MarketTab";
 
 interface Props {
+  dashboard: DashboardResponse | null;
+  currentUserId: number | null;
+  scrollToMarketTick?: number;
+  onOpenProfile: (userId: number) => void;
   onRefreshDashboard: () => void;
   onToast: (msg: string) => void;
+}
+
+function fmtExactMoney(val: number): string {
+  if (val < 100) {
+    return "$" + val.toFixed(2);
+  }
+  return fmtMoney(val);
 }
 
 function formatCountdown(iso: string): string {
@@ -47,7 +62,14 @@ function formatCountdown(iso: string): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export function GarageTab({ onRefreshDashboard, onToast }: Props) {
+export function GarageTab({
+  dashboard,
+  currentUserId,
+  scrollToMarketTick,
+  onOpenProfile,
+  onRefreshDashboard,
+  onToast,
+}: Props) {
   const { t } = useI18n();
   const [mode, setMode] = useState<"collection" | "craft" | "vasya">("collection");
   const [cars, setCars] = useState<UserCarOut[]>([]);
@@ -57,6 +79,9 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
   const [selected, setSelected] = useState<UserCarDetailOut | null>(null);
   const [listPrice, setListPrice] = useState("");
   const [showListForm, setShowListForm] = useState(false);
+  const [liveAccrued, setLiveAccrued] = useState(0);
+
+  const marketRef = useRef<HTMLDivElement | null>(null);
 
   // Craft state
   const [craftSource, setCraftSource] = useState<CarRarity>("Common");
@@ -71,6 +96,44 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
   const [vasyaData, setVasyaData] = useState<VasyaOrdersResponse | null>(null);
   const [vasyaCountdown, setVasyaCountdown] = useState("");
   const [sellingVasyaKey, setSellingVasyaKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!dashboard) return;
+    setLiveAccrued(dashboard.passive_accrued);
+    if (dashboard.passive_per_hour <= 0) return;
+
+    const perSecond = dashboard.passive_per_hour / 3600;
+    const id = setInterval(() => {
+      setLiveAccrued((prev) => Math.min(dashboard.passive_cap, prev + perSecond));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [dashboard]);
+
+  const claimPassive = async () => {
+    try {
+      const res = await apiRequest<{ claimed_amount: number }>("/me/passive-income/claim", {
+        method: "POST",
+      });
+      playCoin();
+      onToast(t("home.passive_claimed", { amount: fmtMoney(res.claimed_amount) }));
+      onRefreshDashboard();
+    } catch (e) {
+      onToast((e as Error).message);
+    }
+  };
+
+  const scrollToMarket = () => {
+    playSubTabSwitch();
+    marketRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  useEffect(() => {
+    if (scrollToMarketTick && scrollToMarketTick > 0) {
+      setTimeout(() => {
+        marketRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 150);
+    }
+  }, [scrollToMarketTick]);
 
   const loadGarage = () => {
     const params = new URLSearchParams({ sort: mode === "craft" ? "cv_desc" : sort });
@@ -300,8 +363,65 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
   const selectedCv = selected ? effectiveCarCv(selected) : 0;
   const selectedNpc = selected ? effectiveNpcPrice(selected) : 0;
 
+  const passivePct =
+    dashboard && dashboard.passive_cap > 0
+      ? Math.min(100, (liveAccrued / dashboard.passive_cap) * 100)
+      : 0;
+  const canClaimPassive = Math.floor(liveAccrued) >= 1;
+
   return (
     <div className="space-y-3">
+      {/* Header with quick jump to Market */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-extrabold text-white">Гараж</h2>
+        <button
+          onClick={scrollToMarket}
+          className="flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-400/20"
+        >
+          <Store className="h-3.5 w-3.5" />
+          Рынок
+          <ArrowDown className="h-3 w-3" />
+        </button>
+      </div>
+
+      {/* PASSIVE INCOME CARD AT THE TOP OF GARAGE */}
+      {dashboard && (
+        <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-br from-amber-950/20 via-[#141417] to-[#141417] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs text-zinc-400">{t("home.passive_title")}</div>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
+                <span className="text-lg font-bold tabular-nums text-emerald-400">
+                  {fmtExactMoney(liveAccrued)}
+                </span>
+                <span className="text-xs text-zinc-500">
+                  +{fmtExactMoney(dashboard.passive_per_hour)}/h ·{" "}
+                  {t("home.passive_garage", { amount: fmtMoney(dashboard.total_cv) })}
+                </span>
+              </div>
+              {dashboard.total_cv > 0 && !canClaimPassive && (
+                <div className="mt-0.5 text-[10px] text-zinc-500">
+                  {t("home.passive_min_hint")}
+                </div>
+              )}
+            </div>
+            <button
+              disabled={!canClaimPassive}
+              onClick={claimPassive}
+              className="flex shrink-0 items-center gap-1 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-black transition hover:bg-amber-300 disabled:bg-zinc-800 disabled:text-zinc-500"
+            >
+              <Coins className="h-4 w-4" /> {t("home.claim")}
+            </button>
+          </div>
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+            <div
+              className="h-full rounded-full bg-amber-400 transition-all duration-500"
+              style={{ width: `${passivePct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Mode switcher: Collection | Craft | Vasya */}
       <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900 p-1">
         <button
@@ -310,7 +430,9 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
             setMode("collection");
           }}
           className={`rounded-xl py-2 text-xs font-semibold transition ${
-            mode === "collection" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+            mode === "collection"
+              ? "bg-amber-400 text-black font-bold"
+              : "text-slate-400 hover:text-white"
           }`}
         >
           {t("garage.tab_collection", { count: cars.length })}
@@ -322,7 +444,7 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
           }}
           className={`flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold transition ${
             mode === "craft"
-              ? "bg-amber-500 text-slate-950"
+              ? "bg-amber-400 text-black font-bold"
               : "text-amber-300/80 hover:text-amber-200"
           }`}
         >
@@ -336,7 +458,7 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
           }}
           className={`relative flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold transition ${
             mode === "vasya"
-              ? "bg-emerald-500 text-slate-950"
+              ? "bg-emerald-500 text-black font-bold"
               : "text-emerald-300/85 hover:text-emerald-200"
           }`}
         >
@@ -698,6 +820,23 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
         </div>
       )}
 
+      {/* MARKET SECTION BELOW ALL CARS */}
+      <div ref={marketRef} className="mt-6 border-t border-white/10 pt-5">
+        <div className="mb-3 flex items-center gap-2 text-base font-extrabold text-white">
+          <Store className="h-5 w-5 text-amber-400" />
+          Рынок и обмены
+        </div>
+        <MarketTab
+          currentUserId={currentUserId}
+          onOpenProfile={onOpenProfile}
+          onRefreshDashboard={() => {
+            loadGarage();
+            onRefreshDashboard();
+          }}
+          onToast={onToast}
+        />
+      </div>
+
       {/* Car detail modal */}
       {selected && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 sm:items-center">
@@ -731,7 +870,6 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
               className="mt-2 aspect-[16/10] w-full"
             />
 
-            {/* Instance stats */}
             {(selected.year || selected.mileage_km != null || selected.docs_tier) && (
               <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
                 {selected.year && (
@@ -805,7 +943,7 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
                   />
                   <button
                     onClick={putOnMarket}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
+                    className="rounded-lg bg-amber-400 px-4 py-2 text-xs font-extrabold text-black"
                   >
                     {t("garage.list_btn")}
                   </button>
@@ -827,7 +965,7 @@ export function GarageTab({ onRefreshDashboard, onToast }: Props) {
                 <button
                   disabled={selected.lock_type !== "NONE"}
                   onClick={() => setShowListForm(true)}
-                  className="flex items-center justify-center gap-1 rounded-xl bg-blue-600 py-2.5 text-xs font-semibold text-white disabled:opacity-40"
+                  className="flex items-center justify-center gap-1 rounded-xl bg-amber-400 py-2.5 text-xs font-extrabold text-black disabled:opacity-40"
                 >
                   <Store className="h-3.5 w-3.5" /> {t("garage.to_market")}
                 </button>

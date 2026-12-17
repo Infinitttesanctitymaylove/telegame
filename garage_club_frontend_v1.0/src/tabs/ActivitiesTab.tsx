@@ -1,37 +1,41 @@
 import { useEffect, useState } from "react";
-import { Timer, Zap, Trophy, CheckCircle2, Lock } from "lucide-react";
+import {
+  CheckCircle2,
+  Flame,
+  Gauge,
+  Lock,
+  Siren,
+  Timer,
+  Trophy,
+} from "lucide-react";
 import { apiRequest } from "../api";
 import { fmtMoney } from "../constants";
+import { playCoin, playSubTabSwitch } from "../sound";
+import { PassResponse, QuestsResponse } from "../types";
 import {
-  playCoin,
-  playQuizCorrect,
-  playQuizWrong,
-  playSubTabSwitch,
-  playWheelWin,
-} from "../sound";
-import {
-  MinigameAnswerResponse,
-  MinigameQuestionOut,
-  MinigameStartResponse,
-  PassResponse,
-  QuestsResponse,
-} from "../types";
-import { CarArtwork } from "../components/CarArtwork";
+  DragShiftGame,
+  NightChaseGame,
+  ReactionTestGame,
+  TurboCrashGame,
+} from "../components/ArcadeGames";
 
 interface Props {
+  initialSubTab?: "games" | "quests" | "pass";
+  subTabTick?: number;
   onRefreshDashboard: () => void;
   onToast: (msg: string) => void;
 }
 
-export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
-  const [subTab, setSubTab] = useState<"games" | "quests" | "pass">("games");
+type ActiveGameKey = null | "drag" | "crash" | "chase" | "reaction";
 
-  // Minigame state
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [question, setQuestion] = useState<MinigameQuestionOut | null>(null);
-  const [correctCount, setCorrectCount] = useState(0);
-  const [rewardPreview, setRewardPreview] = useState<number | null>(null);
-  const [timeLeft, setTimeLeft] = useState(7);
+export function ActivitiesTab({
+  initialSubTab = "games",
+  subTabTick = 0,
+  onRefreshDashboard,
+  onToast,
+}: Props) {
+  const [subTab, setSubTab] = useState<"games" | "quests" | "pass">(initialSubTab);
+  const [activeGame, setActiveGame] = useState<ActiveGameKey>(null);
 
   // Quests & Pass
   const [quests, setQuests] = useState<QuestsResponse | null>(null);
@@ -46,87 +50,16 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
   };
 
   useEffect(() => {
+    if (subTabTick > 0) {
+      setSubTab(initialSubTab);
+      setActiveGame(null);
+    }
+  }, [initialSubTab, subTabTick]);
+
+  useEffect(() => {
     if (subTab === "quests") loadQuests();
     if (subTab === "pass") loadPass();
   }, [subTab]);
-
-  useEffect(() => {
-    if (!question) return;
-    const tick = () => {
-      const diff = (new Date(question.expires_at).getTime() - Date.now()) / 1000;
-      setTimeLeft(Math.max(0, Number(diff.toFixed(1))));
-    };
-    tick();
-    const id = setInterval(tick, 100);
-    return () => clearInterval(id);
-  }, [question]);
-
-  const startGame = async (mode: "GUESS_CAR" | "GUESS_PRICE") => {
-    try {
-      const res = await apiRequest<MinigameStartResponse>("/minigames/start", {
-        method: "POST",
-        body: JSON.stringify({ mode }),
-      });
-      playSubTabSwitch();
-      setSessionId(res.session_id);
-      setQuestion(res.question);
-      setCorrectCount(0);
-      setRewardPreview(null);
-      onRefreshDashboard();
-    } catch (e) {
-      onToast((e as Error).message);
-    }
-  };
-
-  const answer = async (idx: number) => {
-    if (!sessionId) return;
-    try {
-      const res = await apiRequest<MinigameAnswerResponse>(`/minigames/${sessionId}/answer`, {
-        method: "POST",
-        body: JSON.stringify({ option_index: idx }),
-      });
-      if (!res.correct) {
-        playQuizWrong();
-        onToast("Ошибка или время вышло! Попытка сгорела.");
-        setSessionId(null);
-        setQuestion(null);
-        return;
-      }
-      if (res.finished && res.won_container) {
-        playWheelWin(true);
-        onToast(`Победа 11/11! Выигран ${res.won_container}-контейнер + ${res.xp_gained} XP`);
-        setSessionId(null);
-        setQuestion(null);
-        onRefreshDashboard();
-        return;
-      }
-      playQuizCorrect();
-      setCorrectCount(res.correct_answers);
-      setRewardPreview(res.reward_preview);
-      setQuestion(res.next_question);
-    } catch (e) {
-      onToast((e as Error).message);
-      setSessionId(null);
-      setQuestion(null);
-    }
-  };
-
-  const claimGame = async () => {
-    if (!sessionId) return;
-    try {
-      const res = await apiRequest<{ cash_reward: number; xp_gained: number }>(
-        `/minigames/${sessionId}/claim`,
-        { method: "POST" }
-      );
-      playCoin();
-      onToast(`Забрано ${fmtMoney(res.cash_reward)} + ${res.xp_gained} XP`);
-      setSessionId(null);
-      setQuestion(null);
-      onRefreshDashboard();
-    } catch (e) {
-      onToast((e as Error).message);
-    }
-  };
 
   const claimQuest = async (code: string) => {
     try {
@@ -165,10 +98,10 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-slate-900 p-1">
+      <div className="grid grid-cols-3 gap-1 rounded-full border border-white/10 bg-[#141417] p-1">
         {(
           [
-            ["games", "Мини-игры"],
+            ["games", "Игры"],
             ["quests", "Задания"],
             ["pass", "Season Pass"],
           ] as const
@@ -179,8 +112,10 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
               if (subTab !== key) playSubTabSwitch();
               setSubTab(key);
             }}
-            className={`rounded-xl py-2 text-xs font-semibold transition ${
-              subTab === key ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+            className={`rounded-full py-2 text-xs font-bold transition ${
+              subTab === key
+                ? "bg-amber-400 text-black shadow"
+                : "text-zinc-400 hover:text-white"
             }`}
           >
             {label}
@@ -188,87 +123,136 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
         ))}
       </div>
 
-      {/* MINIGAMES */}
+      {/* GAMES HUB & ACTIVE MINI-GAMES */}
       {subTab === "games" && (
         <div className="space-y-3">
-          {!question ? (
-            <>
-              <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-                <h3 className="text-base font-bold text-white">Угадай автомобиль</h3>
-                <p className="mt-1 text-xs text-slate-400">
-                  7 секунд на вопрос. С 5-го ответа можно забрать $2 000–$8 000 + 200 XP. На 11-м — контейнер!
-                </p>
-                <button
-                  onClick={() => startGame("GUESS_CAR")}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 py-2.5 text-xs font-semibold text-white hover:bg-blue-500"
-                >
-                  <Zap className="h-4 w-4" /> Играть (10 энергии)
-                </button>
-              </div>
+          {activeGame === "drag" && (
+            <DragShiftGame
+              onBack={() => setActiveGame(null)}
+              onRefreshDashboard={onRefreshDashboard}
+              onToast={onToast}
+            />
+          )}
 
-              <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-                <h3 className="text-base font-bold text-white">Угадай стоимость</h3>
-                <p className="mt-1 text-xs text-slate-400">
-                  Угадывай ценовой диапазон (CV) модели из 4 вариантов. Те же награды и 200 XP.
-                </p>
-                <button
-                  onClick={() => startGame("GUESS_PRICE")}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500"
-                >
-                  <Zap className="h-4 w-4" /> Играть (10 энергии)
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-300">
-                  Вопрос {question.step} / 11 · Верно: {correctCount}
-                </span>
-                <span className={`flex items-center gap-1 font-bold ${timeLeft <= 2 ? "text-rose-400" : "text-amber-400"}`}>
-                  <Timer className="h-4 w-4" /> {timeLeft.toFixed(1)}с
-                </span>
-              </div>
+          {activeGame === "crash" && (
+            <TurboCrashGame
+              onBack={() => setActiveGame(null)}
+              onRefreshDashboard={onRefreshDashboard}
+              onToast={onToast}
+            />
+          )}
 
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="h-full bg-amber-400 transition-all duration-100"
-                  style={{ width: `${Math.min(100, (timeLeft / 7) * 100)}%` }}
-                />
-              </div>
+          {activeGame === "chase" && (
+            <NightChaseGame
+              onBack={() => setActiveGame(null)}
+              onRefreshDashboard={onRefreshDashboard}
+              onToast={onToast}
+            />
+          )}
 
-              <CarArtwork
-                slug={question.image_slug}
-                rarity="Rare"
-                alt="question car"
-                className="mt-3 aspect-[16/10] w-full"
-              />
-              {question.car_label && (
-                <div className="mt-2 text-center text-sm font-bold text-white">
-                  {question.car_label}
+          {activeGame === "reaction" && (
+            <ReactionTestGame onBack={() => setActiveGame(null)} />
+          )}
+
+          {activeGame === null && (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                onClick={() => {
+                  playSubTabSwitch();
+                  setActiveGame("drag");
+                }}
+                className="flex flex-col justify-between rounded-3xl border border-amber-500/35 bg-gradient-to-br from-amber-950/30 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-amber-400 active:scale-[0.98]"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
+                      <Gauge className="h-5 w-5" />
+                    </div>
+                    <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                      10 ⚡
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-sm font-extrabold text-white">Дрэг-шифт</div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                    Выбери своё авто и переключай передачи в золотой зоне.
+                  </p>
                 </div>
-              )}
+                <div className="mt-3 text-[11px] font-bold text-amber-300">Играть →</div>
+              </button>
 
-              <div className="mt-3 grid grid-cols-1 gap-2">
-                {question.options.map((opt, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => answer(idx)}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-3 text-left text-xs font-medium text-white transition hover:border-blue-500 active:scale-[0.99]"
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
+              <button
+                onClick={() => {
+                  playSubTabSwitch();
+                  setActiveGame("crash");
+                }}
+                className="flex flex-col justify-between rounded-3xl border border-rose-500/35 bg-gradient-to-br from-rose-950/30 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-rose-400 active:scale-[0.98]"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400">
+                      <Flame className="h-5 w-5" />
+                    </div>
+                    <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                      от $1k
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-sm font-extrabold text-white">Разгон до отсечки</div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                    Множитель растёт до ×25. Забери выигрыш до взрыва!
+                  </p>
+                </div>
+                <div className="mt-3 text-[11px] font-bold text-rose-300">Играть →</div>
+              </button>
 
-              {rewardPreview && (
-                <button
-                  onClick={claimGame}
-                  className="mt-3 w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
-                >
-                  Забрать {fmtMoney(rewardPreview)} + 200 XP и выйти
-                </button>
-              )}
+              <button
+                onClick={() => {
+                  playSubTabSwitch();
+                  setActiveGame("chase");
+                }}
+                className="flex flex-col justify-between rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/25 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-emerald-400 active:scale-[0.98]"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                      <Siren className="h-5 w-5" />
+                    </div>
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                      5 ⚡
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-sm font-extrabold text-white">Ночная погоня</div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                    5 развилок на своём авто: выбирай маршрут и забери куш!
+                  </p>
+                </div>
+                <div className="mt-3 text-[11px] font-bold text-emerald-300">Играть →</div>
+              </button>
+
+              <button
+                onClick={() => {
+                  playSubTabSwitch();
+                  setActiveGame("reaction");
+                }}
+                className="flex flex-col justify-between rounded-3xl border border-white/10 bg-[#141417] p-3.5 text-left transition hover:border-amber-400/50 active:scale-[0.98]"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-amber-300">
+                      <Timer className="h-5 w-5" />
+                    </div>
+                    <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-zinc-300">
+                      Free
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-sm font-extrabold text-white">
+                    Проверь реакцию
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                    Старт по светофору F1. Замерь время в миллисекундах!
+                  </p>
+                </div>
+                <div className="mt-3 text-[11px] font-bold text-zinc-300">Замерить →</div>
+              </button>
             </div>
           )}
         </div>
@@ -279,35 +263,42 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
         <div className="space-y-4">
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-200">Ежедневные</h3>
+              <h3 className="text-sm font-bold text-zinc-200">Ежедневные</h3>
               <button
                 disabled={quests.daily_bonus_claimed}
                 onClick={() => claimQuest("daily_all_bonus")}
-                className="rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-300 disabled:opacity-40"
+                className="rounded-lg bg-amber-400/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 disabled:opacity-40"
               >
                 {quests.daily_bonus_claimed ? "Бонус получен" : "Забрать +15 энергии"}
               </button>
             </div>
             {quests.daily.map((q) => (
-              <div key={q.code} className="rounded-xl border border-slate-800 bg-slate-900 p-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-white">{q.title}</span>
-                  <span className="text-blue-400">+{q.xp} XP</span>
+              <div key={q.code} className="rounded-2xl border border-white/10 bg-[#141417] p-3">
+                <div className="flex items-start justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white">{q.title}</div>
+                    {q.description && (
+                      <div className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                        {q.description}
+                      </div>
+                    )}
+                  </div>
+                  <span className="shrink-0 font-bold text-amber-300">+{q.xp} XP</span>
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-3">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
                     <div
-                      className="h-full bg-blue-500"
+                      className="h-full bg-amber-400"
                       style={{ width: `${Math.min(100, (q.progress / q.target) * 100)}%` }}
                     />
                   </div>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-zinc-400">
                     {q.progress}/{q.target}
                   </span>
                   <button
                     disabled={q.claimed || q.progress < q.target}
                     onClick={() => claimQuest(q.code)}
-                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white disabled:bg-slate-800 disabled:text-slate-500"
+                    className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-black disabled:bg-zinc-800 disabled:text-zinc-500"
                   >
                     {q.claimed ? "Готово" : "Забрать"}
                   </button>
@@ -318,35 +309,42 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-200">Еженедельные</h3>
+              <h3 className="text-sm font-bold text-zinc-200">Еженедельные</h3>
               <button
                 disabled={quests.weekly_bonus_claimed}
                 onClick={() => claimQuest("weekly_all_bonus")}
-                className="rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-300 disabled:opacity-40"
+                className="rounded-lg bg-amber-400/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 disabled:opacity-40"
               >
                 {quests.weekly_bonus_claimed ? "Бонус получен" : "Забрать +40 энергии"}
               </button>
             </div>
             {quests.weekly.map((q) => (
-              <div key={q.code} className="rounded-xl border border-slate-800 bg-slate-900 p-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-white">{q.title}</span>
-                  <span className="text-blue-400">+{q.xp} XP</span>
+              <div key={q.code} className="rounded-2xl border border-white/10 bg-[#141417] p-3">
+                <div className="flex items-start justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white">{q.title}</div>
+                    {q.description && (
+                      <div className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                        {q.description}
+                      </div>
+                    )}
+                  </div>
+                  <span className="shrink-0 font-bold text-amber-300">+{q.xp} XP</span>
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-3">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
                     <div
-                      className="h-full bg-indigo-500"
+                      className="h-full bg-amber-400"
                       style={{ width: `${Math.min(100, (q.progress / q.target) * 100)}%` }}
                     />
                   </div>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-zinc-400">
                     {q.progress}/{q.target}
                   </span>
                   <button
                     disabled={q.claimed || q.progress < q.target}
                     onClick={() => claimQuest(q.code)}
-                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white disabled:bg-slate-800 disabled:text-slate-500"
+                    className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-black disabled:bg-zinc-800 disabled:text-zinc-500"
                   >
                     {q.claimed ? "Готово" : "Забрать"}
                   </button>
@@ -360,9 +358,9 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
       {/* SEASON PASS */}
       {subTab === "pass" && passData && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900 p-3.5">
+          <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#141417] p-3.5">
             <div>
-              <div className="text-xs text-slate-400">Сезон {passData.season_number}</div>
+              <div className="text-xs text-zinc-400">Сезон {passData.season_number}</div>
               <div className="text-base font-bold text-white">
                 Уровень {passData.level} · {passData.season_xp} XP
               </div>
@@ -370,8 +368,8 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
             <span
               className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
                 passData.has_premium_pass
-                  ? "bg-amber-500/20 text-amber-300"
-                  : "bg-slate-800 text-slate-400"
+                  ? "bg-amber-400/20 text-amber-300"
+                  : "bg-zinc-800 text-zinc-400"
               }`}
             >
               {passData.has_premium_pass ? "PREMIUM" : "FREE"}
@@ -387,9 +385,9 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
               return (
                 <div
                   key={lvl}
-                  className="grid grid-cols-[40px_1fr_1fr] items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 p-2 text-xs"
+                  className="grid grid-cols-[40px_1fr_1fr] items-center gap-2 rounded-xl border border-white/10 bg-[#141417] p-2 text-xs"
                 >
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 font-bold text-slate-200">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-800 font-bold text-zinc-200">
                     {lvl}
                   </div>
                   {[freeR, premR].map((r, idx) => {
@@ -405,19 +403,19 @@ export function ActivitiesTab({ onRefreshDashboard, onToast }: Props) {
                           r.claimed
                             ? "border-emerald-800/50 bg-emerald-950/30 text-emerald-400"
                             : canClaim
-                            ? "border-blue-500 bg-blue-950/40 text-white"
+                            ? "border-amber-400 bg-amber-400/15 font-semibold text-amber-200"
                             : isPrem
-                            ? "border-amber-900/40 bg-slate-950 text-slate-400"
-                            : "border-slate-800 bg-slate-950 text-slate-400"
+                            ? "border-amber-900/40 bg-[#09090b] text-zinc-400"
+                            : "border-white/10 bg-[#09090b] text-zinc-400"
                         }`}
                       >
                         <span className="truncate">{formatReward(r)}</span>
                         {r.claimed ? (
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                         ) : isPrem && !passData.has_premium_pass ? (
-                          <Lock className="h-3 w-3 shrink-0 text-amber-500/70" />
+                          <Lock className="h-3.5 w-3.5 shrink-0 text-amber-500/70" />
                         ) : (
-                          <Trophy className="h-3 w-3 shrink-0 opacity-40" />
+                          <Trophy className="h-3.5 w-3.5 shrink-0 opacity-40" />
                         )}
                       </button>
                     );

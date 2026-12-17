@@ -1,17 +1,48 @@
-import { useEffect, useRef, useState } from "react";
-import { X, Sparkles, Gift } from "lucide-react";
+import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { Gift, Sparkles, X } from "lucide-react";
 import { apiRequest } from "../api";
-import { fmtMoney, RARITY_STYLE } from "../constants";
-import { playWheelTick, playWheelWin } from "../sound";
-import { WheelSpinResponse, WheelStatusResponse } from "../types";
-import { CarArtwork } from "./CarArtwork";
+import { fmtMoney } from "../constants";
+import { playCoin, playSubTabSwitch, playWheelWin } from "../sound";
+import { CarModelOut, WheelSector, WheelStatusResponse } from "../types";
 
 interface Props {
   initialStatus: WheelStatusResponse | null;
   onClose: () => void;
-  onSpun: (nextStatus: WheelStatusResponse) => void;
+  onSpun: (next: WheelStatusResponse) => void;
   onToast: (msg: string) => void;
 }
+
+const SECTOR_GRADIENTS: Record<string, [string, string]> = {
+  cash_1500: ["#334155", "#0f172a"],
+  energy_20: ["#10b981", "#064e3b"],
+  cash_3500: ["#2563eb", "#172554"],
+  xp_250: ["#9333ea", "#3b0764"],
+  container_common: ["#52525b", "#18181b"],
+  cash_7500: ["#f59e0b", "#92400e"],
+  container_uncommon: ["#059669", "#022c22"],
+  container_rare: ["#3b82f6", "#1e3a8a"],
+};
+
+const CONTAINER_RARITY_GRADIENTS: Record<string, [string, string]> = {
+  Common: ["#52525b", "#18181b"],
+  Uncommon: ["#059669", "#022c22"],
+  Rare: ["#3b82f6", "#1e3a8a"],
+  Epic: ["#9333ea", "#3b0764"],
+  Legendary: ["#f59e0b", "#78350f"],
+  Mythic: ["#e11d48", "#4c0519"],
+};
+
+const FALLBACK_GRADIENTS: [string, string][] = [
+  ["#334155", "#0f172a"],
+  ["#10b981", "#064e3b"],
+  ["#2563eb", "#172554"],
+  ["#9333ea", "#3b0764"],
+  ["#52525b", "#18181b"],
+  ["#f59e0b", "#92400e"],
+  ["#059669", "#022c22"],
+  ["#3b82f6", "#1e3a8a"],
+];
 
 function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
   const rad = ((angleDeg - 90) * Math.PI) / 180;
@@ -21,226 +52,369 @@ function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
   };
 }
 
-function sectorPath(cx: number, cy: number, r: number, startAngle: number, endAngle: number) {
+function createSectorPath(cx: number, cy: number, r: number, startAngle: number, endAngle: number) {
   const start = polarToCartesian(cx, cy, r, endAngle);
   const end = polarToCartesian(cx, cy, r, startAngle);
-  const largeArc = endAngle - startAngle <= 180 ? "0" : "1";
-  return `M ${cx} ${cy} L ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y} Z`;
+  const largeArcFlag = endAngle - startAngle <= 180 ? "0" : "1";
+  return [
+    "M",
+    cx,
+    cy,
+    "L",
+    start.x,
+    start.y,
+    "A",
+    r,
+    r,
+    0,
+    largeArcFlag,
+    0,
+    end.x,
+    end.y,
+    "Z",
+  ].join(" ");
+}
+
+function formatCountdown(iso?: string): string {
+  if (!iso) return "";
+  const diff = Math.max(0, Math.floor((new Date(iso).getTime() - Date.now()) / 1000));
+  const h = Math.floor(diff / 3600);
+  const m = Math.floor((diff % 3600) / 60);
+  const s = diff % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 export function WheelModal({ initialStatus, onClose, onSpun, onToast }: Props) {
   const [status, setStatus] = useState<WheelStatusResponse | null>(initialStatus);
   const [rotation, setRotation] = useState(0);
   const [spinning, setSpinning] = useState(false);
-  const [lastWin, setLastWin] = useState<WheelSpinResponse | null>(null);
-  const timersRef = useRef<number[]>([]);
+  const [lastWonLabel, setLastWonLabel] = useState<string | null>(null);
+  const [droppedCar, setDroppedCar] = useState<CarModelOut | null>(null);
+  const [countdown, setCountdown] = useState(() => formatCountdown(initialStatus?.next_reset_at));
 
   useEffect(() => {
-    if (!status) {
-      apiRequest<WheelStatusResponse>("/wheel")
-        .then(setStatus)
-        .catch((e) => onToast((e as Error).message));
-    }
-  }, [status, onToast]);
-
-  useEffect(() => {
-    return () => {
-      timersRef.current.forEach((id) => window.clearTimeout(id));
-      timersRef.current = [];
-    };
+    apiRequest<WheelStatusResponse>("/wheel")
+      .then((res) => {
+        setStatus(res);
+        setCountdown(formatCountdown(res.next_reset_at));
+      })
+      .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!status?.next_reset_at) return;
+    setCountdown(formatCountdown(status.next_reset_at));
+    const timer = window.setInterval(() => {
+      setCountdown(formatCountdown(status.next_reset_at));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [status?.next_reset_at]);
+
+  const sectors: WheelSector[] = status?.sectors ?? [];
+  const count = sectors.length || 8;
+  const sliceDeg = 360 / count;
+  const rimDots = Array.from({ length: 16 }, (_, i) => polarToCartesian(130, 130, 121, i * 22.5));
+
   const spin = async () => {
-    if (!status || spinning || status.spins_left <= 0) return;
+    if (spinning || !status || status.spins_left <= 0) return;
     setSpinning(true);
-    setLastWin(null);
+    setLastWonLabel(null);
+    setDroppedCar(null);
+    playSubTabSwitch();
 
     try {
-      const res = await apiRequest<WheelSpinResponse>("/wheel/spin", { method: "POST" });
-      const count = status.sectors.length || 8;
-      const sliceDeg = 360 / count;
-      const sectorCenter = res.sector_index * sliceDeg + sliceDeg / 2;
-      const jitter = (Math.random() - 0.5) * (sliceDeg * 0.45);
-      const targetMod = (360 - ((sectorCenter + jitter + 360) % 360)) % 360;
-      const curMod = ((rotation % 360) + 360) % 360;
-      const delta = (targetMod - curMod + 360) % 360;
-      const nextRotation = rotation + 360 * 5 + delta;
+      const res = await apiRequest<{
+        sector_index: number;
+        sector: WheelSector;
+        dropped_car: CarModelOut | null;
+        spins_left: number;
+        daily_limit: number;
+        is_newbie_week: boolean;
+        newbie_days_left: number;
+        new_balance: number;
+      }>("/wheel/spin", { method: "POST" });
 
+      const jitter = (Math.random() - 0.5) * (sliceDeg * 0.4);
+      const targetCenter = res.sector_index * sliceDeg + sliceDeg / 2 + jitter;
+      const desiredMod = (360 - (targetCenter % 360)) % 360;
+      const currentMod = ((rotation % 360) + 360) % 360;
+      let delta = desiredMod - currentMod;
+      if (delta < 0) delta += 360;
+      const nextRotation = rotation + 360 * 6 + delta;
       setRotation(nextRotation);
 
-      // Schedule decelerating ticks across 4.2s spin
-      timersRef.current.forEach((id) => window.clearTimeout(id));
-      timersRef.current = [];
-      const totalTicks = 28;
-      for (let i = 0; i < totalTicks; i++) {
-        const progress = i / totalTicks;
-        const delayMs = Math.round(Math.pow(progress, 1.9) * 3950);
-        const tid = window.setTimeout(() => playWheelTick(), delayMs);
-        timersRef.current.push(tid);
-      }
+      window.setTimeout(() => {
+        const isRareDrop = res.sector.type === "CONTAINER" || Boolean(res.dropped_car);
+        playWheelWin(isRareDrop);
+        if (!isRareDrop) playCoin();
 
-      const endTimer = window.setTimeout(() => {
+        setLastWonLabel(res.sector.label);
+        setDroppedCar(res.dropped_car);
         setSpinning(false);
-        setLastWin(res);
-        playWheelWin(Boolean(res.dropped_car));
+
         const updated: WheelStatusResponse = {
           ...status,
           spins_left: res.spins_left,
-          spins_used: status.daily_limit - res.spins_left,
+          daily_limit: res.daily_limit,
+          is_newbie_week: res.is_newbie_week,
+          newbie_days_left: res.newbie_days_left,
         };
         setStatus(updated);
         onSpun(updated);
-      }, 4200);
-      timersRef.current.push(endTimer);
+
+        if (res.dropped_car) {
+          onToast(
+            `Выпало авто: ${res.dropped_car.brand} ${res.dropped_car.model} (${res.dropped_car.rarity})!`
+          );
+        } else {
+          onToast(`Выигрыш: ${res.sector.label}!`);
+        }
+      }, 4300);
     } catch (e) {
       setSpinning(false);
       onToast((e as Error).message);
     }
   };
 
-  const sectors = status?.sectors ?? [];
-  const sliceDeg = sectors.length > 0 ? 360 / sectors.length : 45;
+  const canSpin = Boolean(status && status.spins_left > 0 && !spinning);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 sm:items-center">
-      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-4">
-        <div className="flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 p-3 backdrop-blur-sm sm:items-center">
+      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl border border-amber-400/35 bg-gradient-to-b from-[#17171c] to-[#0e0e11] p-4 shadow-[0_0_50px_rgba(245,183,39,0.16)]">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="flex items-center gap-1.5 text-base font-bold text-white">
-              <Gift className="h-4 w-4 text-amber-400" /> Колесо наград
-            </h3>
-            {status && (
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                Осталось попыток сегодня: <b className="text-white">{status.spins_left}/{status.daily_limit}</b>
+            <div className="flex flex-wrap items-center gap-2">
+              <Gift className="h-5 w-5 text-amber-400" />
+              <h3 className="text-base font-extrabold text-white">Колесо наград</h3>
+              {status?.is_newbie_week && (
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-400/40">
+                  <Sparkles className="h-2.5 w-2.5" /> ×1.5 · {status.newbie_days_left} дн.
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-zinc-400">
+              {status ? (
+                <>
+                  Осталось попыток сегодня:{" "}
+                  <b className="text-white">
+                    {status.spins_left}/{status.daily_limit}
+                  </b>
+                  {status.spins_left === 0 && countdown ? (
+                    <span className="ml-1.5 text-amber-300">· ещё {countdown}</span>
+                  ) : null}
+                </>
+              ) : (
+                "Загрузка..."
+              )}
+            </p>
+            {status?.wheel_tier && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                <span className="rounded-md bg-amber-400/15 px-2 py-0.5 font-extrabold text-amber-300 ring-1 ring-amber-400/35">
+                  Класс колеса: {status.wheel_tier}
+                </span>
+                <span className="text-zinc-400">
+                  {status.next_wheel_tier
+                    ? `Открой ${status.next_wheel_tier}-кейс для апгрейда`
+                    : "Максимальный класс наград!"}
+                </span>
               </div>
             )}
           </div>
           <button
             disabled={spinning}
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 disabled:opacity-40"
+            className="rounded-xl border border-white/10 bg-[#1c1c22] p-1.5 text-zinc-400 transition hover:text-white disabled:opacity-40"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {status?.is_newbie_week && (
-          <div className="mt-3 flex items-center justify-between rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-            <span className="flex items-center gap-1.5 font-semibold">
-              <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-              Неделя новичка: 3 спина/день и ×1.5 к наградам!
-            </span>
-            <span className="shrink-0 font-bold text-amber-300">
-              {status.newbie_days_left} дн.
-            </span>
-          </div>
-        )}
+        {/* Wheel Stage */}
+        <div className="relative mx-auto my-5 flex h-[286px] w-[286px] items-center justify-center">
+          {/* Soft ambient halo */}
+          <div className="pointer-events-none absolute inset-2 rounded-full bg-amber-400/10 blur-2xl" />
 
-        {/* Wheel SVG */}
-        <div className="relative mx-auto mt-4 flex h-72 w-72 items-center justify-center">
-          {/* Top Pointer */}
-          <div className="pointer-events-none absolute -top-2 left-1/2 z-20 -translate-x-1/2">
-            <div className="h-0 w-0 border-l-[11px] border-r-[11px] border-t-[20px] border-l-transparent border-r-transparent border-t-amber-400 drop-shadow-[0_2px_6px_rgba(251,191,36,0.7)]" />
+          {/* Top 3D gold pointer */}
+          <div className="pointer-events-none absolute -top-2 z-20 flex flex-col items-center drop-shadow-[0_4px_10px_rgba(0,0,0,0.9)]">
+            <svg width="30" height="32" viewBox="0 0 30 32">
+              <defs>
+                <linearGradient id="ptrGold" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#fef08a" />
+                  <stop offset="55%" stopColor="#f59e0b" />
+                  <stop offset="100%" stopColor="#b45309" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M15 30 L3 6 Q2 2 7 2 L23 2 Q28 2 27 6 Z"
+                fill="url(#ptrGold)"
+                stroke="#fffbeb"
+                strokeWidth="1.2"
+              />
+              <circle cx="15" cy="9" r="3" fill="#18181b" />
+            </svg>
           </div>
 
-          <div
-            className="h-full w-full rounded-full p-1 ring-4 ring-slate-700/80 shadow-[0_0_35px_rgba(37,99,235,0.25)]"
-            style={{
-              transform: `rotate(${rotation}deg)`,
-              transition: spinning
-                ? "transform 4.2s cubic-bezier(0.15, 0.85, 0.12, 1)"
-                : "none",
-            }}
+          {/* Static outer golden bezel with 16 glowing rim lights */}
+          <svg
+            viewBox="0 0 260 260"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          >
+            <defs>
+              <linearGradient id="bezelGold" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#fde68a" />
+                <stop offset="45%" stopColor="#d97706" />
+                <stop offset="100%" stopColor="#fef08a" />
+              </linearGradient>
+            </defs>
+            <circle cx="130" cy="130" r="126" fill="#09090b" stroke="url(#bezelGold)" strokeWidth="4" />
+            <circle cx="130" cy="130" r="115" fill="none" stroke="#f59e0b" strokeOpacity="0.35" strokeWidth="1.5" />
+            {rimDots.map((pt, i) => (
+              <circle
+                key={i}
+                cx={pt.x}
+                cy={pt.y}
+                r={i % 2 === 0 ? "2.8" : "2.1"}
+                fill={i % 2 === 0 ? "#fef08a" : "#f59e0b"}
+                opacity={spinning ? (i % 2 === 0 ? 1 : 0.6) : 0.9}
+              />
+            ))}
+          </svg>
+
+          {/* Rotating Wheel Disc */}
+          <motion.div
+            className="relative h-[242px] w-[242px] rounded-full"
+            animate={{ rotate: rotation }}
+            transition={{ duration: 4.2, ease: [0.14, 0.86, 0.22, 1] }}
           >
             <svg viewBox="0 0 240 240" className="h-full w-full">
-              {sectors.map((s, i) => {
-                const start = i * sliceDeg;
-                const end = (i + 1) * sliceDeg;
-                const mid = start + sliceDeg / 2;
-                const textPos = polarToCartesian(120, 120, 78, mid);
-                return (
-                  <g key={s.id}>
-                    <path
-                      d={sectorPath(120, 120, 118, start, end)}
-                      fill={s.color}
-                      stroke="#0f172a"
-                      strokeWidth="2"
-                    />
-                    <text
-                      x={textPos.x}
-                      y={textPos.y}
-                      fill="#f8fafc"
-                      fontSize="10"
-                      fontWeight="700"
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                      transform={`rotate(${mid}, ${textPos.x}, ${textPos.y})`}
+              <defs>
+                {sectors.map((sec, idx) => {
+                  const [c1, c2] =
+                    (sec.type === "CONTAINER" && sec.container_rarity
+                      ? CONTAINER_RARITY_GRADIENTS[sec.container_rarity]
+                      : undefined) ??
+                    SECTOR_GRADIENTS[sec.id] ??
+                    FALLBACK_GRADIENTS[idx % FALLBACK_GRADIENTS.length];
+                  return (
+                    <radialGradient
+                      key={sec.id}
+                      id={`secGrad_${idx}`}
+                      cx="50%"
+                      cy="50%"
+                      r="55%"
                     >
-                      {s.type === "CONTAINER" ? `📦 ${s.label}` : s.label}
-                    </text>
+                      <stop offset="18%" stopColor={c2} />
+                      <stop offset="100%" stopColor={c1} />
+                    </radialGradient>
+                  );
+                })}
+                <radialGradient id="hubBg" cx="35%" cy="30%" r="70%">
+                  <stop offset="0%" stopColor="#3f3f46" />
+                  <stop offset="60%" stopColor="#18181b" />
+                  <stop offset="100%" stopColor="#09090b" />
+                </radialGradient>
+                <linearGradient id="hubRing" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#fef08a" />
+                  <stop offset="50%" stopColor="#f59e0b" />
+                  <stop offset="100%" stopColor="#b45309" />
+                </linearGradient>
+                <radialGradient id="wheelGloss" cx="50%" cy="35%" r="65%">
+                  <stop offset="0%" stopColor="#ffffff" stopOpacity="0.14" />
+                  <stop offset="65%" stopColor="#ffffff" stopOpacity="0" />
+                  <stop offset="100%" stopColor="#000000" stopOpacity="0.35" />
+                </radialGradient>
+              </defs>
+
+              {sectors.map((sec, idx) => {
+                const start = idx * sliceDeg;
+                const end = start + sliceDeg;
+                const mid = start + sliceDeg / 2;
+                const isContainer = sec.type === "CONTAINER";
+
+                return (
+                  <g key={sec.id}>
+                    <path
+                      d={createSectorPath(120, 120, 118, start, end)}
+                      fill={`url(#secGrad_${idx})`}
+                      stroke="#fbbf24"
+                      strokeOpacity="0.55"
+                      strokeWidth="1.2"
+                    />
+                    <g transform={`rotate(${mid} 120 120)`}>
+                      <text
+                        x="120"
+                        y="39"
+                        textAnchor="middle"
+                        fill="#ffffff"
+                        fontSize={sec.label.length > 7 ? "9.5" : "11"}
+                        fontWeight="800"
+                        style={{ textShadow: "0 1px 3px rgba(0,0,0,0.85)" }}
+                      >
+                        {sec.label}
+                      </text>
+                      {isContainer && (
+                        <text
+                          x="120"
+                          y="52"
+                          textAnchor="middle"
+                          fill="#fde68a"
+                          fontSize="7.5"
+                          fontWeight="800"
+                          letterSpacing="0.6"
+                        >
+                          КЕЙС
+                        </text>
+                      )}
+                    </g>
                   </g>
                 );
               })}
-              <circle cx="120" cy="120" r="22" fill="#0f172a" stroke="#38bdf8" strokeWidth="3" />
+
+              {/* Gloss & depth overlay */}
+              <circle cx="120" cy="120" r="118" fill="url(#wheelGloss)" pointerEvents="none" />
+
+              {/* Center metallic hub */}
+              <circle cx="120" cy="120" r="27" fill="url(#hubBg)" stroke="url(#hubRing)" strokeWidth="3" />
+              <circle cx="120" cy="120" r="21" fill="none" stroke="#f59e0b" strokeOpacity="0.35" strokeWidth="1" />
               <text
                 x="120"
-                y="121"
-                fill="#e2e8f0"
-                fontSize="9"
-                fontWeight="800"
+                y="123"
                 textAnchor="middle"
-                dominantBaseline="middle"
+                fill="#fde68a"
+                fontSize="8.5"
+                fontWeight="900"
+                letterSpacing="1"
               >
                 CLUB
               </text>
             </svg>
-          </div>
+          </motion.div>
         </div>
 
-        {/* Reward Result */}
-        {lastWin && (
-          <div className="mt-4 rounded-2xl border border-emerald-500/40 bg-emerald-950/30 p-3 text-center">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-              Выигрыш получен!
+        {/* Result banner */}
+        {lastWonLabel && !spinning && (
+          <div className="mb-3 rounded-2xl border border-amber-400/50 bg-amber-500/10 p-3 text-center">
+            <div className="text-xs font-extrabold text-amber-300">
+              {droppedCar ? "Выпал автомобиль!" : `Выигрыш: ${lastWonLabel}`}
             </div>
-            {lastWin.dropped_car ? (
-              <div className="mt-2">
-                <span
-                  className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold ${
-                    RARITY_STYLE[lastWin.dropped_car.rarity].badge
-                  }`}
-                >
-                  {lastWin.dropped_car.rarity}
-                </span>
-                <CarArtwork
-                  slug={lastWin.dropped_car.image_slug}
-                  rarity={lastWin.dropped_car.rarity}
-                  bodyType={lastWin.dropped_car.body_type}
-                  alt={lastWin.dropped_car.model}
-                  className="mx-auto mt-2 aspect-[16/10] w-full max-w-[240px]"
-                />
-                <div className="mt-2 text-sm font-bold text-white">
-                  {lastWin.dropped_car.brand} {lastWin.dropped_car.model}
-                </div>
-                <div className="text-xs text-emerald-400">
-                  Стоимость: {fmtMoney(lastWin.dropped_car.cv)}
-                </div>
-              </div>
-            ) : (
-              <div className="mt-1 text-xl font-extrabold text-white">
-                {lastWin.sector.label}
+            {droppedCar && (
+              <div className="mt-1 text-xs font-bold text-white">
+                {droppedCar.brand} {droppedCar.model} ({droppedCar.rarity} ·{" "}
+                {fmtMoney(droppedCar.cv)})
               </div>
             )}
           </div>
         )}
 
+        {/* Spin button */}
         <button
-          disabled={spinning || !status || status.spins_left <= 0}
+          disabled={!canSpin}
           onClick={spin}
-          className="mt-4 w-full rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-3 text-sm font-bold text-slate-950 shadow-lg transition hover:brightness-110 active:scale-[0.99] disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500"
+          className="w-full rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-400 py-3.5 text-sm font-black text-black shadow-[0_0_24px_rgba(245,183,39,0.28)] transition hover:brightness-105 active:scale-[0.98] disabled:bg-zinc-800 disabled:from-zinc-800 disabled:via-zinc-800 disabled:to-zinc-800 disabled:text-zinc-500 disabled:shadow-none"
         >
           {spinning
-            ? "Крутим колесо..."
+            ? "Крутим..."
             : status && status.spins_left > 0
             ? `Крутить (${status.spins_left} ост.)`
             : "Попытки на сегодня закончились"}

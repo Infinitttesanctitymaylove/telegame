@@ -279,6 +279,20 @@ async def get_leaderboard(
         )
     ).all()
 
+    cars_map: dict[int, int] = {}
+    if board_type == "cv" and rows:
+        from sqlalchemy import func as _func
+        from models import UserCar as _UserCar
+        uids = [u.id for _, u in rows]
+        c_rows = (
+            await db.execute(
+                select(_UserCar.owner_id, _func.count(_UserCar.id))
+                .where(_UserCar.owner_id.in_(uids))
+                .group_by(_UserCar.owner_id)
+            )
+        ).all()
+        cars_map = {int(uid): int(cnt) for uid, cnt in c_rows}
+
     return {
         "season_number": season.number,
         "type": board_type,
@@ -289,6 +303,7 @@ async def get_leaderboard(
                 "display_name": u.display_name,
                 "avatar_url": u.avatar_url,
                 "value": uss.total_cv if board_type == "cv" else uss.season_likes_count,
+                "cars_count": cars_map.get(u.id, 0) if board_type == "cv" else None,
             }
             for idx, (uss, u) in enumerate(rows)
         ],

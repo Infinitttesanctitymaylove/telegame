@@ -16,6 +16,7 @@ from routers import (
     chat,
     clans,
     duels,
+    games,
     garage,
     market,
     payments,
@@ -64,7 +65,7 @@ async def lifespan(_: FastAPI):
                 pass
 
 
-app = FastAPI(title="GARAGE CLUB API", version="2.5.0", lifespan=lifespan)
+app = FastAPI(title="GARAGE CLUB API", version="2.6.0", lifespan=lifespan)
 
 os.makedirs("static/cars", exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -88,8 +89,9 @@ app.include_router(duels.router)
 app.include_router(payments.router)
 app.include_router(promo_referrals.router)
 app.include_router(clans.router)
+app.include_router(games.router)
 
 
 @app.get("/api/v1/health")
 async def health():
-    return {"status": "ok", "version": "2.5.0"}
+    return {"status": "ok", "version": "2.6.0"}

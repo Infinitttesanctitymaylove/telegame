@@ -20,7 +20,7 @@ export type BodyType =
 export type MileageTier = "ZERO" | "LOW" | "MEDIUM" | "HIGH" | "HUGE";
 export type DocsTier = "IDEAL" | "CLEAN" | "DUPLICATE" | "TAXI";
 
-export type TabKey = "home" | "garage" | "market" | "activities" | "profile" | "chat";
+export type TabKey = "home" | "garage" | "rating" | "activities" | "friends";
 
 export interface CarModelOut {
   id: number;
@@ -220,6 +220,8 @@ export interface WheelStatusResponse {
   newbie_until: string;
   reward_multiplier: number;
   next_reset_at: string;
+  wheel_tier?: CarRarity;
+  next_wheel_tier?: CarRarity | null;
   sectors: WheelSector[];
 }
 
@@ -258,6 +260,7 @@ export interface DuelOut {
 export interface QuestItem {
   code: string;
   title: string;
+  description?: string;
   progress: number;
   target: number;
   xp: number;
@@ -308,6 +311,7 @@ export interface LeaderboardEntry {
   display_name: string;
   avatar_url: string | null;
   value: number;
+  cars_count?: number;
 }
 
 export interface ChatMessageItem {

@@ -38,16 +38,183 @@ WHEEL_SPINS_NORMAL = 1
 WHEEL_SPINS_NEWBIE = 3
 WHEEL_NEWBIE_MULTIPLIER = 1.5
 
-WHEEL_SECTORS = [
-    {"id": "cash_1500", "type": "CASH", "amount": 1500, "weight": 26, "color": "#1e293b"},
-    {"id": "energy_20", "type": "ENERGY", "amount": 20, "weight": 18, "color": "#064e3b"},
-    {"id": "cash_3500", "type": "CASH", "amount": 3500, "weight": 18, "color": "#1e3a8a"},
-    {"id": "xp_250", "type": "XP", "amount": 250, "weight": 14, "color": "#3b0764"},
-    {"id": "container_common", "type": "CONTAINER", "rarity": CarRarity.Common, "weight": 10, "color": "#334155"},
-    {"id": "cash_7500", "type": "CASH", "amount": 7500, "weight": 7, "color": "#78350f"},
-    {"id": "container_uncommon", "type": "CONTAINER", "rarity": CarRarity.Uncommon, "weight": 5, "color": "#065f46"},
-    {"id": "container_rare", "type": "CONTAINER", "rarity": CarRarity.Rare, "weight": 2, "color": "#1d4ed8"},
+WHEEL_TIER_ORDER: list[CarRarity] = [
+    CarRarity.Common,
+    CarRarity.Uncommon,
+    CarRarity.Rare,
+    CarRarity.Epic,
+    CarRarity.Legendary,
+    CarRarity.Mythic,
 ]
+
+WHEEL_TIER_CONFIG: dict[CarRarity, dict] = {
+    CarRarity.Common: {
+        "cash": (1_500, 3_500, 7_500),
+        "energy": 20,
+        "xp": 250,
+        "containers": (CarRarity.Common, CarRarity.Uncommon, CarRarity.Rare),
+    },
+    CarRarity.Uncommon: {
+        "cash": (2_500, 5_500, 12_000),
+        "energy": 25,
+        "xp": 300,
+        "containers": (CarRarity.Common, CarRarity.Uncommon, CarRarity.Rare),
+    },
+    CarRarity.Rare: {
+        "cash": (4_000, 9_000, 20_000),
+        "energy": 30,
+        "xp": 350,
+        "containers": (CarRarity.Uncommon, CarRarity.Rare, CarRarity.Epic),
+    },
+    CarRarity.Epic: {
+        "cash": (7_000, 16_000, 35_000),
+        "energy": 40,
+        "xp": 450,
+        "containers": (CarRarity.Uncommon, CarRarity.Rare, CarRarity.Epic),
+    },
+    CarRarity.Legendary: {
+        "cash": (12_000, 28_000, 60_000),
+        "energy": 50,
+        "xp": 550,
+        "containers": (CarRarity.Rare, CarRarity.Epic, CarRarity.Legendary),
+    },
+    CarRarity.Mythic: {
+        "cash": (20_000, 48_000, 100_000),
+        "energy": 65,
+        "xp": 700,
+        "containers": (CarRarity.Epic, CarRarity.Legendary, CarRarity.Mythic),
+    },
+}
+
+WHEEL_RARITY_COLOR: dict[CarRarity, str] = {
+    CarRarity.Common: "#334155",
+    CarRarity.Uncommon: "#065f46",
+    CarRarity.Rare: "#1d4ed8",
+    CarRarity.Epic: "#6d28d9",
+    CarRarity.Legendary: "#b45309",
+    CarRarity.Mythic: "#be123c",
+}
+
+
+async def _get_user_wheel_tier(db: AsyncSession, user_id: int) -> tuple[CarRarity, CarRarity | None]:
+    rank_map = {r: idx for idx, r in enumerate(WHEEL_TIER_ORDER)}
+    best_idx = 0
+
+    # 1. Containers bought with cash (ref_id stores container rarity)
+    ledger_refs = (
+        await db.execute(
+            select(CurrencyLedger.ref_id)
+            .where(
+                CurrencyLedger.user_id == user_id,
+                CurrencyLedger.reason == "CONTAINER_BUY",
+                CurrencyLedger.ref_id.is_not(None),
+            )
+            .distinct()
+        )
+    ).scalars().all()
+    for ref in ledger_refs:
+        try:
+            r = CarRarity(str(ref))
+            if r == CarRarity.Secret:
+                r = CarRarity.Mythic
+            best_idx = max(best_idx, rank_map.get(r, 0))
+        except ValueError:
+            continue
+
+    # 2. Containers opened via energy / stars (check dropped car rarities)
+    car_rarities = (
+        await db.execute(
+            select(CarModel.rarity)
+            .join(UserCar, UserCar.model_id == CarModel.id)
+            .where(
+                UserCar.owner_id == user_id,
+                UserCar.acquired_via.in_(
+                    ["CONTAINER_ENERGY", "CONTAINER_CASH", "CONTAINER_STARS", "CONTAINER"]
+                ),
+            )
+            .distinct()
+        )
+    ).scalars().all()
+    for r in car_rarities:
+        eff = CarRarity.Mythic if r == CarRarity.Secret else r
+        best_idx = max(best_idx, rank_map.get(eff, 0))
+
+    tier = WHEEL_TIER_ORDER[best_idx]
+    next_tier = WHEEL_TIER_ORDER[best_idx + 1] if best_idx + 1 < len(WHEEL_TIER_ORDER) else None
+    return tier, next_tier
+
+
+def _build_wheel_sectors(tier: CarRarity) -> list[dict]:
+    cfg = WHEEL_TIER_CONFIG.get(tier, WHEEL_TIER_CONFIG[CarRarity.Common])
+    c_low, c_mid, c_high = cfg["cash"]
+    r_low, r_mid, r_top = cfg["containers"]
+    return [
+        {"id": "cash_1500", "type": "CASH", "amount": c_low, "weight": 26, "color": "#1e293b"},
+        {"id": "energy_20", "type": "ENERGY", "amount": cfg["energy"], "weight": 18, "color": "#064e3b"},
+        {"id": "cash_3500", "type": "CASH", "amount": c_mid, "weight": 18, "color": "#1e3a8a"},
+        {"id": "xp_250", "type": "XP", "amount": cfg["xp"], "weight": 14, "color": "#3b0764"},
+        {"id": "container_common", "type": "CONTAINER", "rarity": r_low, "weight": 10, "color": WHEEL_RARITY_COLOR[r_low]},
+        {"id": "cash_7500", "type": "CASH", "amount": c_high, "weight": 7, "color": "#78350f"},
+        {"id": "container_uncommon", "type": "CONTAINER", "rarity": r_mid, "weight": 5, "color": WHEEL_RARITY_COLOR[r_mid]},
+        {"id": "container_rare", "type": "CONTAINER", "rarity": r_top, "weight": 2, "color": WHEEL_RARITY_COLOR[r_top]},
+    ]
+
+
+def _fmt_money_ru(val: int) -> str:
+    return "$" + f"{int(val):,}".replace(",", " ")
+
+
+def _quest_description(code: str, meta: dict) -> str:
+    if meta.get("description"):
+        return str(meta["description"])
+
+    t = int(meta.get("target", 1))
+    t_money = _fmt_money_ru(t)
+
+    by_code = {
+        "daily_activity": f"Выиграй в мини-игре («Дрэг-шифт» или «Ночная погоня») — {t} раз(а)",
+        "daily_new_car": f"Получи {t} новых авто из кейсов, колеса или крафта",
+        "daily_open": f"Открой {t} контейнер(а/ов) на главной странице",
+        "daily_container": f"Открой {t} контейнер(а/ов) на главной странице",
+        "daily_containers": f"Открой {t} контейнер(а/ов) на главной странице",
+        "daily_passive": f"Собери пассивный доход в разделе «Гараж» ({t} раз)",
+        "daily_market": f"Купи или продай авто на рынке ({t} раз)",
+        "daily_trade": f"Заверши {t} сделку(и) на рынке или в обменах",
+        "daily_like": f"Поставь лайк гаражу другого игрока ({t} раз)",
+        "daily_social": f"Поставь лайк гаражу другого игрока ({t} раз)",
+        "daily_craft": f"Скрафти {t} авто в разделе «Гараж → Крафт»",
+        "daily_duel": f"Сыграй {t} дуэль(и) в чате или с друзьями",
+        "daily_vasya": f"Выполни {t} заказ(а) у Васи в гараже",
+        "weekly_activity": f"Выиграй в мини-играх {t} раз(а) за неделю",
+        "weekly_new_car": f"Пополни гараж на {t} новых авто за неделю",
+        "weekly_capital": f"Заработай {t_money} за неделю (игры, продажи, колесо)",
+        "weekly_open": f"Открой {t} контейнеров на главной за неделю",
+        "weekly_container": f"Открой {t} контейнеров на главной за неделю",
+        "weekly_containers": f"Открой {t} контейнеров на главной за неделю",
+        "weekly_market": f"Соверши {t} сделок на рынке за неделю",
+        "weekly_trade": f"Соверши {t} обменов или сделок за неделю",
+        "weekly_social": f"Поставь {t} лайков другим игрокам за неделю",
+        "weekly_like": f"Поставь {t} лайков другим игрокам за неделю",
+        "weekly_craft": f"Скрафти {t} авто в гараже за неделю",
+        "weekly_duel": f"Сыграй {t} дуэлей за неделю",
+    }
+    if code in by_code:
+        return by_code[code]
+
+    title_low = str(meta.get("title", "")).lower()
+    if "знаток" in title_low:
+        return f"Выиграй в мини-игре («Дрэг-шифт» или «Ночная погоня») — {t} раз(а)"
+    if "охотник" in title_low:
+        return f"Получи {t} новых авто из кейсов, колеса или крафта"
+    if "коллекционер" in title_low:
+        return f"Собери пассивный доход в гараже или открой кейсы ({t})"
+    if "капитал" in title_low or "богат" in title_low:
+        return f"Заработай {t_money} за игры, продажи и колесо"
+    if "торгов" in title_low or "перекуп" in title_low or "рынок" in title_low:
+        return f"Соверши {t} сделку(и) на рынке или у Васи"
+    if "лайк" in title_low or "соц" in title_low:
+        return f"Поставь {t} лайк(а/ов) гаражам других игроков"
+    return f"Выполни действие {t} раз(а), чтобы получить награду"
 
 
 def _wheel_meta(user: User, now: datetime) -> tuple[bool, int, int, str]:
@@ -59,10 +226,10 @@ def _wheel_meta(user: User, now: datetime) -> tuple[bool, int, int, str]:
     return is_newbie, days_left, daily_limit, newbie_until.isoformat()
 
 
-def _format_wheel_sectors(is_newbie: bool) -> list[dict]:
+def _format_wheel_sectors(sectors: list[dict], is_newbie: bool) -> list[dict]:
     mult = WHEEL_NEWBIE_MULTIPLIER if is_newbie else 1.0
     out = []
-    for s in WHEEL_SECTORS:
+    for s in sectors:
         rtype = s["type"]
         if rtype == "CASH":
             amt = int(round(s["amount"] * mult))
@@ -108,15 +275,15 @@ def _format_wheel_sectors(is_newbie: bool) -> list[dict]:
     return out
 
 
-def _roll_wheel_sector() -> tuple[int, dict]:
-    total = sum(s["weight"] for s in WHEEL_SECTORS)
+def _roll_wheel_sector(sectors: list[dict]) -> tuple[int, dict]:
+    total = sum(s["weight"] for s in sectors)
     roll = secrets.randbelow(total)
     acc = 0
-    for idx, s in enumerate(WHEEL_SECTORS):
+    for idx, s in enumerate(sectors):
         acc += s["weight"]
         if roll < acc:
             return idx, s
-    return 0, WHEEL_SECTORS[0]
+    return 0, sectors[0]
 
 
 def _question_out(step: int, q: dict) -> MinigameQuestionOut:
@@ -161,6 +328,8 @@ async def get_wheel_status(
             )
         )
     ).scalar_one()
+    tier, next_tier = await _get_user_wheel_tier(db, user.id)
+    sectors = _build_wheel_sectors(tier)
     next_reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     return {
         "spins_used": spins_used,
@@ -171,7 +340,9 @@ async def get_wheel_status(
         "newbie_until": newbie_until,
         "reward_multiplier": WHEEL_NEWBIE_MULTIPLIER if is_newbie else 1.0,
         "next_reset_at": next_reset.isoformat(),
-        "sectors": _format_wheel_sectors(is_newbie),
+        "wheel_tier": tier.value,
+        "next_wheel_tier": next_tier.value if next_tier else None,
+        "sectors": _format_wheel_sectors(sectors, is_newbie),
     }
 
 
@@ -197,8 +368,10 @@ async def spin_wheel(
     if spins_used >= daily_limit:
         raise HTTPException(400, "NO_SPINS_LEFT")
 
-    sector_idx, sector = _roll_wheel_sector()
-    formatted = _format_wheel_sectors(is_newbie)[sector_idx]
+    tier, next_tier = await _get_user_wheel_tier(db, db_user.id)
+    sectors = _build_wheel_sectors(tier)
+    sector_idx, sector = _roll_wheel_sector(sectors)
+    formatted = _format_wheel_sectors(sectors, is_newbie)[sector_idx]
     uss = await get_or_create_season_state(db, db_user.id, season.id, lock=True)
 
     dropped_car = None
@@ -250,6 +423,8 @@ async def spin_wheel(
         "is_newbie_week": is_newbie,
         "newbie_days_left": days_left,
         "new_balance": uss.balance,
+        "wheel_tier": tier.value,
+        "next_wheel_tier": next_tier.value if next_tier else None,
     }
 
 
@@ -269,7 +444,6 @@ async def start_minigame(
     db_user.energy = energy - MINIGAME_ENERGY_COST
     db_user.energy_updated_at = now if energy >= 100 else updated_at
 
-    # Close any abandoned active sessions as FAILED
     old_sessions = (
         await db.execute(
             select(MinigameSession).where(
@@ -332,7 +506,6 @@ async def answer_minigame(
 
     session.correct_answers += 1
 
-    # 11 correct answers -> auto-win container + 200 XP
     if session.correct_answers >= 11:
         session.status = "WON_11"
         uss = await get_or_create_season_state(db, user.id, session.season_id, lock=True)
@@ -447,6 +620,7 @@ async def get_quests(
             out.append({
                 "code": code,
                 "title": meta["title"],
+                "description": _quest_description(code, meta),
                 "progress": min(meta["target"], rec.progress) if rec else 0,
                 "target": meta["target"],
                 "xp": meta["xp"],
@@ -616,7 +790,6 @@ async def claim_pass_reward(
 
     db_user = (await db.execute(select(User).where(User.id == user.id).with_for_update())).scalar_one()
 
-    # Bonus levels above 30: 10 energy (Free) / 15 energy (Premium)
     if req.level > 30:
         bonus_energy = 10 if req.track == "FREE" else 15
         energy, _ = compute_energy(db_user.energy, db_user.energy_updated_at, now)

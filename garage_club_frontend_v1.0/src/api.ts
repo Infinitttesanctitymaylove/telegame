@@ -135,8 +135,8 @@ export async function initTelegramAuth(): Promise<InitAuthResult> {
     tg.ready();
     tg.expand();
     try {
-      tg.setHeaderColor?.("#020617");
-      tg.setBackgroundColor?.("#020617");
+      tg.setHeaderColor?.("#09090b");
+      tg.setBackgroundColor?.("#09090b");
       tg.disableVerticalSwipes?.();
       const platform = (tg.platform || "").toLowerCase();
       const isMobile =
