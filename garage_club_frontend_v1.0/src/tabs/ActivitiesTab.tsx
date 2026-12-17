@@ -259,7 +259,8 @@ export function ActivitiesTab({
                 </div>
                 <div className="mt-3 text-[11px] font-bold text-zinc-300">Замерить →</div>
               </button>
-            </div>
+              </div>
+            </>
           )}
         </div>
       )}
