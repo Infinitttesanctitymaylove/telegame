@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { apiRequest } from "../api";
 import { ClanPanel } from "../components/ClanPanel";
+import { TabIntroHint } from "../components/TabIntroHint";
 import { fmtMoney, RARITY_STYLE } from "../constants";
 import { playCoin, playSubTabSwitch } from "../sound";
 import { CarRarity } from "../types";
@@ -289,6 +290,11 @@ export function FriendsTab({
 
       {subTab === "friends" && (
         <div className="space-y-4">
+          <TabIntroHint
+            storageKey="friends"
+            text="Приглашай друзей (зачёт с 5 LVL) ради кейсов в лестнице наград и вызывай их на дуэли прямо из списка снизу."
+          />
+
           {/* Invite card */}
           <div className="rounded-3xl border border-amber-500/25 bg-gradient-to-b from-amber-950/20 via-[#141417] to-[#141417] p-4">
             <div className="flex items-center justify-between gap-2">

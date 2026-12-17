@@ -20,6 +20,8 @@ function AppContent() {
   const [tab, setTab] = useState<TabKey>("home");
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [wheelSpinsLeft, setWheelSpinsLeft] = useState(0);
+  const [calendarCanClaim, setCalendarCanClaim] = useState(false);
+  const [onboardingClaimable, setOnboardingClaimable] = useState(0);
   const [refClaimable, setRefClaimable] = useState(0);
   const [achClaimable, setAchClaimable] = useState(0);
   const [clanBadge, setClanBadge] = useState(0);
@@ -52,6 +54,12 @@ function AppContent() {
       .catch((e) => showToast(`API: ${e.message}`));
     apiRequest<WheelStatusResponse>("/wheel")
       .then((w) => setWheelSpinsLeft(w.spins_left))
+      .catch(() => {});
+    apiRequest<{ can_claim_today?: boolean }>("/calendar/weekly")
+      .then((c) => setCalendarCanClaim(Boolean(c.can_claim_today)))
+      .catch(() => {});
+    apiRequest<{ claimable_count?: number }>("/onboarding/status")
+      .then((o) => setOnboardingClaimable(o.claimable_count || 0))
       .catch(() => {});
     apiRequest<{ claimable_count: number }>("/referrals/me")
       .then((r) => setRefClaimable(r.claimable_count || 0))
@@ -90,7 +98,11 @@ function AppContent() {
     const passiveFull =
       dashboard.passive_cap > 0 && dashboard.passive_accrued >= dashboard.passive_cap;
     const homeHasAction =
-      dashboard.unread_notifications > 0 || wheelSpinsLeft > 0 || achClaimable > 0;
+      dashboard.unread_notifications > 0 ||
+      wheelSpinsLeft > 0 ||
+      achClaimable > 0 ||
+      calendarCanClaim ||
+      onboardingClaimable > 0;
     const friendsCount = refClaimable + clanBadge;
 
     return {
@@ -98,7 +110,7 @@ function AppContent() {
       garage: passiveFull,
       friends: friendsCount > 0 ? friendsCount : false,
     };
-  }, [dashboard, wheelSpinsLeft, refClaimable, achClaimable, clanBadge]);
+  }, [dashboard, wheelSpinsLeft, refClaimable, achClaimable, clanBadge, calendarCanClaim, onboardingClaimable]);
 
   return (
     <div
@@ -115,6 +127,7 @@ function AppContent() {
             achClaimableCount={achClaimable}
             onRefresh={refreshDashboard}
             onGoTab={setTab}
+            onGoGames={() => goActivities("games")}
             onGoQuests={() => goActivities("quests")}
             onGoPass={() => goActivities("pass")}
             onOpenSelfProfile={() => setShowSelfProfile(true)}

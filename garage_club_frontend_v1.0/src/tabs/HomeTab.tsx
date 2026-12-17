@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import {
   Bell,
@@ -6,6 +6,8 @@ import {
   Wallet,
   Package,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Gift,
   Sparkles,
   Volume2,
@@ -15,12 +17,16 @@ import {
   User,
   ClipboardCheck,
   Crown,
+  CalendarDays,
+  Compass,
+  Check,
 } from "lucide-react";
 import { apiRequest } from "../api";
 import { containerImageUrl, CONTAINERS, fmtMoney, RARITY_STYLE } from "../constants";
 import { useI18n } from "../i18n";
-import { isSoundMuted, playCoin, playSubTabSwitch, toggleSoundMuted } from "../sound";
+import { isSoundMuted, playCoin, playSubTabSwitch, playWheelWin, toggleSoundMuted } from "../sound";
 import {
+  CarModelOut,
   CarRarity,
   ChatMessageItem,
   DashboardResponse,
@@ -34,12 +40,39 @@ import { NotificationsModal } from "../components/NotificationsModal";
 import { WheelModal } from "../components/WheelModal";
 import { StarsShopModal } from "../components/StarsShopModal";
 import { LanguageMenuButton } from "../components/LanguageMenuButton";
+import {
+  WeeklyCalendarModal,
+  WeeklyCalendarStatus,
+} from "../components/WeeklyCalendarModal";
+
+interface OnboardingStep {
+  code: string;
+  title: string;
+  description: string;
+  action_label: string;
+  reward_label: string;
+  completed: boolean;
+  claimed: boolean;
+  can_claim: boolean;
+}
+
+interface OnboardingStatus {
+  completed_all: boolean;
+  completed_count: number;
+  total_steps: number;
+  final_claimed: boolean;
+  can_claim_final: boolean;
+  final_reward_label: string;
+  claimable_count: number;
+  steps: OnboardingStep[];
+}
 
 interface Props {
   dashboard: DashboardResponse | null;
   achClaimableCount: number;
   onRefresh: () => void;
   onGoTab: (tab: TabKey) => void;
+  onGoGames: () => void;
   onGoQuests: () => void;
   onGoPass: () => void;
   onOpenSelfProfile: () => void;
@@ -83,6 +116,8 @@ export function HomeTab({
   dashboard,
   achClaimableCount,
   onRefresh,
+  onGoTab,
+  onGoGames,
   onGoQuests,
   onGoPass,
   onOpenSelfProfile,
@@ -97,11 +132,25 @@ export function HomeTab({
   const [showNotif, setShowNotif] = useState(false);
   const [showWheel, setShowWheel] = useState(false);
   const [showStarsShop, setShowStarsShop] = useState(false);
+  const [showCalendar, setShowCalendar] = useState(false);
   const [wheelStatus, setWheelStatus] = useState<WheelStatusResponse | null>(null);
+  const [calendarStatus, setCalendarStatus] = useState<WeeklyCalendarStatus | null>(null);
+  const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(true);
+  const [claimingStep, setClaimingStep] = useState<string | null>(null);
   const [questsData, setQuestsData] = useState<QuestsResponse | null>(null);
   const [muted, setMuted] = useState<boolean>(() => isSoundMuted());
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [recentMessages, setRecentMessages] = useState<ChatMessageItem[]>([]);
+
+  const containersRef = useRef<HTMLDivElement | null>(null);
+  const autoOpenedCalendarRef = useRef(false);
+
+  const loadOnboarding = () => {
+    apiRequest<OnboardingStatus>("/onboarding/status")
+      .then(setOnboarding)
+      .catch(() => {});
+  };
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -115,6 +164,31 @@ export function HomeTab({
       })
       .catch(() => {});
   }, [dashboard?.user_id, onWheelStatusChange]);
+
+  useEffect(() => {
+    apiRequest<WeeklyCalendarStatus>("/calendar/weekly")
+      .then((res) => {
+        setCalendarStatus(res);
+        if (res.can_claim_today && !autoOpenedCalendarRef.current) {
+          const seenKey = `gc_cal_auto_${res.week_key}_${res.today_day_number}`;
+          try {
+            if (sessionStorage.getItem(seenKey) !== "1") {
+              sessionStorage.setItem(seenKey, "1");
+              autoOpenedCalendarRef.current = true;
+              setShowCalendar(true);
+            }
+          } catch {
+            autoOpenedCalendarRef.current = true;
+            setShowCalendar(true);
+          }
+        }
+      })
+      .catch(() => {});
+  }, [dashboard?.user_id]);
+
+  useEffect(() => {
+    loadOnboarding();
+  }, [dashboard?.user_id, dashboard?.balance, dashboard?.energy, dashboard?.season_xp]);
 
   useEffect(() => {
     apiRequest<QuestsResponse>("/quests")
@@ -174,6 +248,52 @@ export function HomeTab({
       onRefresh();
     } catch (e) {
       onToast((e as Error).message);
+    }
+  };
+
+  const handleOnboardingGo = (stepCode: string) => {
+    playSubTabSwitch();
+    if (stepCode === "open_container") {
+      containersRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (stepCode === "visit_garage") {
+      onGoTab("garage");
+    } else if (stepCode === "play_game") {
+      onGoGames();
+    } else if (stepCode === "spin_wheel") {
+      setShowWheel(true);
+    } else if (stepCode === "claim_quest") {
+      onGoQuests();
+    }
+  };
+
+  const claimOnboardingStep = async (stepCode: string) => {
+    if (claimingStep) return;
+    setClaimingStep(stepCode);
+    try {
+      const res = await apiRequest<{
+        cash: number;
+        energy: number;
+        dropped_car: CarModelOut | null;
+      }>(`/onboarding/${stepCode}/claim`, { method: "POST" });
+
+      if (res.dropped_car) {
+        playWheelWin(true);
+        onToast(
+          `Путь новичка пройден! ${res.dropped_car.brand} ${res.dropped_car.model} (${res.dropped_car.rarity}) + ${res.energy} ⚡!`
+        );
+      } else {
+        playCoin();
+        const parts: string[] = [];
+        if (res.cash > 0) parts.push(`+${fmtMoney(res.cash)}`);
+        if (res.energy > 0) parts.push(`+${res.energy} ⚡`);
+        onToast(`Награда получена: ${parts.join(" и ")}!`);
+      }
+      loadOnboarding();
+      onRefresh();
+    } catch (e) {
+      onToast((e as Error).message);
+    } finally {
+      setClaimingStep(null);
     }
   };
 
@@ -281,7 +401,9 @@ export function HomeTab({
             <span>{dashboard.energy}</span>
           </span>
           <span className="truncate text-[10px] font-medium text-zinc-400">
-            {t("home.energy_hint").replace(/\s*·\s*без лимита/gi, "").replace(/\s*·\s*unlimited/gi, "")}
+            {t("home.energy_hint")
+              .replace(/\s*·\s*без лимита/gi, "")
+              .replace(/\s*·\s*unlimited/gi, "")}
           </span>
         </button>
 
@@ -290,8 +412,124 @@ export function HomeTab({
         </div>
       </div>
 
+      {/* NEWBIE ONBOARDING PATH (auto-hides once final reward is claimed) */}
+      {onboarding && !onboarding.completed_all && (
+        <div className="rounded-3xl border border-amber-400/45 bg-gradient-to-b from-amber-500/12 via-[#141417] to-[#111114] p-3.5 shadow-[0_0_24px_rgba(245,183,39,0.1)]">
+          <button
+            onClick={() => {
+              playSubTabSwitch();
+              setOnboardingOpen((v) => !v);
+            }}
+            className="flex w-full items-center justify-between gap-2 text-left"
+          >
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/20 text-amber-300">
+                <Compass className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-white">
+                  <span>
+                    Путь новичка · {onboarding.completed_count}/{onboarding.total_steps}
+                  </span>
+                  {onboarding.claimable_count > 0 && (
+                    <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] font-black text-white">
+                      {onboarding.claimable_count}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-amber-200/80">
+                  Финал: {onboarding.final_reward_label}
+                </div>
+              </div>
+            </div>
+            {onboardingOpen ? (
+              <ChevronUp className="h-4 w-4 text-zinc-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-zinc-400" />
+            )}
+          </button>
+
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-500"
+              style={{
+                width: `${Math.round((onboarding.completed_count / Math.max(1, onboarding.total_steps)) * 100)}%`,
+              }}
+            />
+          </div>
+
+          {onboardingOpen && (
+            <div className="mt-3 space-y-2">
+              {onboarding.steps.map((step) => (
+                <div
+                  key={step.code}
+                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-xs ${
+                    step.claimed
+                      ? "border-emerald-900/50 bg-emerald-950/20"
+                      : step.can_claim
+                      ? "border-amber-400/70 bg-amber-500/15"
+                      : "border-white/10 bg-[#09090b]"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      {step.claimed ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      ) : null}
+                      <span
+                        className={`truncate font-bold ${
+                          step.claimed ? "text-zinc-400 line-through" : "text-white"
+                        }`}
+                      >
+                        {step.title}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-zinc-400">{step.description}</div>
+                  </div>
+
+                  <div className="shrink-0">
+                    {step.claimed ? (
+                      <span className="rounded-lg bg-emerald-950/70 px-2 py-1 text-[10px] font-bold text-emerald-400">
+                        Готово
+                      </span>
+                    ) : step.can_claim ? (
+                      <button
+                        disabled={claimingStep !== null}
+                        onClick={() => claimOnboardingStep(step.code)}
+                        className="rounded-xl bg-amber-400 px-2.5 py-1.5 text-[11px] font-extrabold text-black hover:bg-amber-300 disabled:opacity-50"
+                      >
+                        {claimingStep === step.code ? "..." : step.reward_label}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => handleOnboardingGo(step.code)}
+                        className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-400/20"
+                      >
+                        {step.action_label} →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {onboarding.can_claim_final && (
+                <button
+                  disabled={claimingStep !== null}
+                  onClick={() => claimOnboardingStep("final_bonus")}
+                  className="w-full rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 py-3 text-xs font-black text-black shadow-[0_0_20px_rgba(245,183,39,0.3)] hover:brightness-105 active:scale-[0.98] disabled:opacity-50"
+                >
+                  {claimingStep === "final_bonus"
+                    ? "Забираем..."
+                    : `Забрать финальную награду: ${onboarding.final_reward_label}`}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* CONTAINERS RIGHT AT THE TOP */}
-      <div>
+      <div ref={containersRef}>
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-zinc-300">
             <Package className="h-4 w-4 text-amber-400" />
@@ -382,6 +620,43 @@ export function HomeTab({
             ))
           )}
         </div>
+      </button>
+
+      {/* WEEKLY LOGIN CALENDAR BANNER */}
+      <button
+        onClick={() => {
+          playSubTabSwitch();
+          setShowCalendar(true);
+        }}
+        className="relative flex w-full items-center justify-between rounded-2xl border border-amber-500/35 bg-gradient-to-r from-amber-950/30 via-[#141417] to-[#141417] p-3.5 text-left transition hover:border-amber-400/70 active:scale-[0.99]"
+      >
+        {calendarStatus?.can_claim_today && (
+          <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full bg-rose-500 ring-2 ring-[#09090b]" />
+        )}
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
+            <CalendarDays className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="text-xs font-bold text-white">
+              Недельный календарь · {calendarStatus ? `${calendarStatus.claimed_days}/7` : "—"}
+            </div>
+            <div className="mt-0.5 text-[11px] text-zinc-400">
+              {calendarStatus?.can_claim_today
+                ? `Доступна награда Дня ${calendarStatus.today_day_number}!`
+                : "На 7-й день — Legendary-кейс + 100 ⚡"}
+            </div>
+          </div>
+        </div>
+        <span
+          className={`rounded-xl px-3 py-1.5 text-xs font-extrabold ${
+            calendarStatus?.can_claim_today
+              ? "bg-amber-400 text-black"
+              : "bg-zinc-800 text-zinc-400"
+          }`}
+        >
+          {calendarStatus?.can_claim_today ? "Забрать" : "Открыть"}
+        </span>
       </button>
 
       {/* Reward Wheel banner */}
@@ -569,6 +844,18 @@ export function HomeTab({
         )}
       </AnimatePresence>
 
+      {showCalendar && (
+        <WeeklyCalendarModal
+          initialStatus={calendarStatus}
+          onClose={() => setShowCalendar(false)}
+          onClaimed={(next) => {
+            setCalendarStatus(next);
+            onRefresh();
+          }}
+          onToast={onToast}
+        />
+      )}
+
       {showStarsShop && (
         <StarsShopModal
           onClose={() => setShowStarsShop(false)}
@@ -588,6 +875,7 @@ export function HomeTab({
           onSpun={(next) => {
             setWheelStatus(next);
             onWheelStatusChange?.(next);
+            loadOnboarding();
             onRefresh();
           }}
           onToast={onToast}

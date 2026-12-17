@@ -37,6 +37,7 @@ import {
   formatDocsLabel,
 } from "../components/CarStatsBadges";
 import { MarketTab } from "./MarketTab";
+import { TabIntroHint } from "../components/TabIntroHint";
 
 interface Props {
   dashboard: DashboardResponse | null;
@@ -151,6 +152,13 @@ export function GarageTab({
       .then(setVasyaData)
       .catch((e) => onToast(e.message));
   };
+
+  useEffect(() => {
+    apiRequest("/onboarding/event", {
+      method: "POST",
+      body: JSON.stringify({ event: "visit_garage" }),
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     loadGarage();
@@ -383,6 +391,11 @@ export function GarageTab({
           <ArrowDown className="h-3 w-3" />
         </button>
       </div>
+
+      <TabIntroHint
+        storageKey="garage"
+        text="Машины приносят пассивный доход каждый час. Лишние можно скрафтить, сдать Васе или продать на рынке внизу."
+      />
 
       {/* PASSIVE INCOME CARD AT THE TOP OF GARAGE */}
       {dashboard && (

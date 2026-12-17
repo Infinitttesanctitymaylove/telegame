@@ -12,6 +12,7 @@ import { apiRequest } from "../api";
 import { fmtMoney } from "../constants";
 import { playCoin, playSubTabSwitch } from "../sound";
 import { PassResponse, QuestsResponse } from "../types";
+import { TabIntroHint } from "../components/TabIntroHint";
 import {
   DragShiftGame,
   NightChaseGame,
@@ -155,7 +156,12 @@ export function ActivitiesTab({
           )}
 
           {activeGame === null && (
-            <div className="grid grid-cols-2 gap-2.5">
+            <>
+              <TabIntroHint
+                storageKey="games"
+                text="Гоняй на своих авто в Дрэге и Ночной погоне, чтобы фармить деньги, или испытай удачу в Разгоне до отсечки."
+              />
+              <div className="grid grid-cols-2 gap-2.5">
               <button
                 onClick={() => {
                   playSubTabSwitch();
@@ -261,6 +267,10 @@ export function ActivitiesTab({
       {/* QUESTS */}
       {subTab === "quests" && quests && (
         <div className="space-y-4">
+          <TabIntroHint
+            storageKey="quests"
+            text="Выполняй ежедневные и еженедельные задания — за закрытие всех сразу дают бонусную энергию ⚡."
+          />
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-zinc-200">Ежедневные</h3>
